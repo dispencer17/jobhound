@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Pair this device · Job Hound</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f4f6f8; --card: #ffffff; --border: #d0d7de; --text: #1c2128; --muted: #57606a;
+  --accent: #0f766e; --on-accent: #ffffff; --field: #ffffff; --ring: rgba(15, 118, 110, .28);
+  --error: #b42318; --error-bg: #fef3f2; --ok: #0f766e; --ok-bg: #effaf8;
+  --shadow: 0 8px 28px rgba(28, 33, 40, .10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #2a3343; --text: #e6edf3; --muted: #9aa7b8;
+    --accent: #4fd1c5; --on-accent: #0d1117; --field: #0d1117; --ring: rgba(79, 209, 197, .30);
+    --error: #ff8a80; --error-bg: #2a1614; --ok: #4fd1c5; --ok-bg: #10262a;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .45);
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+  background: var(--bg); color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main {
+  width: 100%; max-width: 400px; padding: 28px 24px 24px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow);
+}
+.brand { margin: 0 0 18px; font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.25; }
+.lead { margin: 0 0 22px; color: var(--muted); }
+label { display: block; margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+input {
+  display: block; width: 100%; margin: 0 0 18px; padding: 12px 14px;
+  font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid var(--border); border-radius: 10px; outline: none;
+}
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+#code {
+  padding: 14px 8px; text-align: center; font-size: 30px; font-weight: 600;
+  font-family: ui-monospace, "SF Mono", Consolas, "Roboto Mono", monospace;
+  font-variant-numeric: tabular-nums; letter-spacing: .32em; text-indent: .32em;
+}
+#code::placeholder { color: var(--muted); opacity: .45; }
+button {
+  display: block; width: 100%; min-height: 50px; padding: 12px 16px;
+  font: inherit; font-weight: 700; color: var(--on-accent); background: var(--accent);
+  border: 0; border-radius: 10px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible, a:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+button:disabled { opacity: .6; cursor: default; }
+.message { margin: 0 0 18px; padding: 11px 14px; border-radius: 10px; font-size: 15px; }
+.message.error { color: var(--error); background: var(--error-bg); }
+.message.ok { color: var(--ok); background: var(--ok-bg); }
+.note { margin: 0 0 18px; padding: 11px 14px; border-radius: 10px; font-size: 15px; color: var(--ok); background: var(--ok-bg); }
+.note a { color: inherit; font-weight: 700; }
+.foot { margin: 18px 0 0; font-size: 13px; color: var(--muted); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <p class="brand">Job Hound</p>
+  <h1>Pair this device</h1>
+  <p class="lead" id="lead">Enter the 6-digit code shown on the computer that runs Job Hound.</p>
+
+  <p class="note" id="already" hidden>This device can already open Job Hound. <a href="/">Open it</a></p>
+  <p class="note" id="here" hidden>This is the computer Job Hound runs on, and it needs no pairing. Open Job Hound from the Job Hound app, or with npm run open. <a href="/">Open it</a></p>
+
+  <form id="pair-form" novalidate>
+    <label for="code">Pairing code</label>
+    <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7"
+           autocomplete="one-time-code" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+           placeholder="000000" aria-describedby="message" required>
+
+    <label for="name">Name for this device</label>
+    <input id="name" name="name" type="text" maxlength="60" autocomplete="off" enterkeyhint="go" placeholder="Phone">
+
+    <p class="message" id="message" role="alert" hidden></p>
+
+    <button id="pair" type="submit">Pair</button>
+  </form>
+
+  <noscript><p class="message error">This page needs JavaScript to pair. Turn it on in your browser's settings and reload.</p></noscript>
+
+  <p class="foot" id="foot">The code works once and stops working after 10 minutes. You can remove this device at any time from Job Hound on the computer.</p>
+</main>
+<script>
+(() => {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  const form = byId("pair-form");
+  const codeField = byId("code");
+  const nameField = byId("name");
+  const button = byId("pair");
+  const message = byId("message");
+  const already = byId("already");
+  const here = byId("here");
+
+  const digits = text => String(text || "").replace(/\D/g, "").slice(0, 6);
+
+  function show(text, kind) {
+    message.textContent = text;
+    message.className = "message " + (kind || "error");
+    message.hidden = !text;
+  }
+
+  function busy(on) {
+    button.disabled = on;
+    button.textContent = on ? "Pairing…" : "Pair";
+  }
+
+  function guessName(agent) {
+    if (/iPhone/i.test(agent)) return "iPhone";
+    if (/iPad/i.test(agent)) return "iPad";
+    if (/Android/i.test(agent)) return /Mobile/i.test(agent) ? "Android phone" : "Android tablet";
+    if (/Macintosh|Mac OS X/i.test(agent)) return "Mac";
+    if (/Windows/i.test(agent)) return "Windows computer";
+    return "";
+  }
+
+  // The QR code and the link from the computer carry the code as ?code=.
+  const params = new URLSearchParams(location.search);
+  const fromLink = digits(params.get("code"));
+  if (fromLink) codeField.value = fromLink;
+  // Take the code out of the address bar straight away, so it is not kept in
+  // the browser's history and is not passed along if this address is shared.
+  if (params.has("code") && history.replaceState) {
+    try { history.replaceState(null, "", location.pathname); } catch (err) { /* the field already has it */ }
+  }
+
+  nameField.value = guessName(navigator.userAgent || "");
+
+  codeField.addEventListener("input", () => {
+    const clean = digits(codeField.value);
+    if (clean !== codeField.value) codeField.value = clean;
+  });
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    pair();
+  });
+
+  async function pair() {
+    const code = digits(codeField.value);
+    if (code.length !== 6) {
+      show("Enter the 6-digit code shown on the computer.");
+      codeField.focus();
+      return;
+    }
+    show("");
+    busy(true);
+    let response;
+    let body = null;
+    try {
+      // Same address as this page only, and never followed anywhere else:
+      // the code must not be sent on to another site by a redirect.
+      response = await fetch("/api/pair/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        body: JSON.stringify({ code: code, name: nameField.value })
+      });
+      try { body = await response.json(); } catch (err) { body = null; }
+    } catch (err) {
+      busy(false);
+      show("Couldn't reach Job Hound. Check that the computer is on and this device is still connected to it, then try again.");
+      return;
+    }
+    if (response.ok && body && body.ok) {
+      show("Paired. Opening Job Hound…", "ok");
+      // A browser set to refuse cookies throws the pairing away at once, and
+      // the app would only send it back here with no word of why. Ask once;
+      // if the answer cannot be had, open the app and let it decide.
+      let kept = true;
+      try {
+        const check = await fetch("/api/health", { credentials: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+        const health = check.ok ? await check.json() : null;
+        if (health && health.needsPairing === true) kept = false;
+      } catch (err) { /* cannot tell: open the app */ }
+      if (!kept) {
+        busy(false);
+        show("This browser didn't keep the pairing. Allow cookies for this page in the browser's settings, then make a new code on the computer and try again.");
+        return;
+      }
+      location.replace("/");
+      return;
+    }
+    busy(false);
+    show((body && typeof body.error === "string" && body.error) || "Pairing didn't work. Make a new code on the computer and try again.");
+    codeField.focus();
+    if (typeof codeField.select === "function") codeField.select();
+  }
+
+  // A paired phone is told it can already open Job Hound. A browser on the
+  // computer Job Hound runs on is always told `locked` here, let in or not,
+  // because this page does not send what the app sends; a code typed on
+  // that computer would only be refused, so the form makes way for how to
+  // open Job Hound there.
+  function onComputer() {
+    here.hidden = false;
+    for (const id of ["pair-form", "lead", "foot"]) {
+      const node = byId(id);
+      if (node) node.hidden = true;
+    }
+  }
+  fetch("/api/health", { credentials: "same-origin", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" })
+    .then(response => (response.ok ? response.json() : null))
+    .then(body => {
+      if (!body || body.ok !== true) return;
+      if (body.locked === true) onComputer();
+      else if (!body.needsPairing) already.hidden = false;
+    })
+    .catch(() => { /* not being able to tell is fine; the form still works */ });
+})();
+</script>
+</body>
+</html>

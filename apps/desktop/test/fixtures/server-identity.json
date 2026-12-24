@@ -1,0 +1,151 @@
+{
+  "about": [
+    "One set of answers for both sides of 'is this Job Hound server ours?'.",
+    "The server's rule (apps/server/src/core/paths.mjs resolvePaths, apps/server/src/core/runfile.mjs proofFor)",
+    "and the shell's (apps/desktop/src-tauri/src/datadir.rs, runfile.rs) are each tested against this file:",
+    "test/server-identity.test.mjs for the server, cargo test for the shell.",
+    "dataFolder: where the data lives for an environment. '<cwd>' in expected is the working folder",
+    "the server runs in (the shell starts it in its server folder); those cases run only on their own platform.",
+    "The shell runs the cases of the platform it is built for; the server's test runs them all.",
+    "proofs: hex(HMAC-SHA256(key = the secret's 32 bytes, message = the nonce's text)).",
+    "badNonces: a health answer carries no proof for these.",
+    "localKey: the key file, the browser pass, the program header and the open ticket; its own about says how each is made."
+  ],
+  "dataFolder": [
+    { "name": "Windows: %APPDATA%\\JobHound", "platform": "win32", "env": { "APPDATA": "C:\\Users\\<user>\\AppData\\Roaming" }, "home": "C:\\Users\\<user>", "expected": "C:\\Users\\<user>\\AppData\\Roaming\\JobHound" },
+    { "name": "Windows: APPDATA is trimmed", "platform": "win32", "env": { "APPDATA": "  C:\\Users\\<user>\\AppData\\Roaming \t" }, "home": "C:\\Users\\<user>", "expected": "C:\\Users\\<user>\\AppData\\Roaming\\JobHound" },
+    { "name": "Windows: no APPDATA, the home folder's AppData\\Roaming", "platform": "win32", "env": {}, "home": "C:\\Users\\<user>", "expected": "C:\\Users\\<user>\\AppData\\Roaming\\JobHound" },
+    { "name": "Windows: a blank APPDATA counts as not set", "platform": "win32", "env": { "APPDATA": "   " }, "home": "C:\\Users\\<user>", "expected": "C:\\Users\\<user>\\AppData\\Roaming\\JobHound" },
+    { "name": "Windows: JOB_HOUND_DATA_DIR wins over APPDATA", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "D:\\jh\\data", "APPDATA": "C:\\Users\\<user>\\AppData\\Roaming" }, "home": "C:\\Users\\<user>", "expected": "D:\\jh\\data" },
+    { "name": "Windows: forward slashes become backslashes", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "D:/jh/data" }, "home": "C:\\Users\\<user>", "expected": "D:\\jh\\data" },
+    { "name": "Windows: dot folders, doubled and trailing separators are folded", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "D:\\jh\\old\\..\\\\data\\.\\" }, "home": "C:\\Users\\<user>", "expected": "D:\\jh\\data" },
+    { "name": "Windows: a blank JOB_HOUND_DATA_DIR counts as not set", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": " \t ", "APPDATA": "C:\\Users\\<user>\\AppData\\Roaming" }, "home": "C:\\Users\\<user>", "expected": "C:\\Users\\<user>\\AppData\\Roaming\\JobHound" },
+    { "name": "Windows: JOB_HOUND_DATA_DIR is trimmed the way JavaScript trims (a byte order mark too)", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "\ufeff\tD:\\jh \n" }, "home": "C:\\Users\\<user>", "expected": "D:\\jh" },
+    { "name": "Windows: a network folder", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "\\\\server\\share\\jh" }, "home": "C:\\Users\\<user>", "expected": "\\\\server\\share\\jh" },
+    { "name": "Windows: a relative JOB_HOUND_DATA_DIR is under the server's working folder", "platform": "win32", "env": { "JOB_HOUND_DATA_DIR": "data\\jh" }, "home": "C:\\Users\\<user>", "cwd": true, "expected": "<cwd>\\data\\jh" },
+    { "name": "Linux: XDG_DATA_HOME/job-hound", "platform": "linux", "env": { "XDG_DATA_HOME": "/data/xdg" }, "home": "/home/<user>", "expected": "/data/xdg/job-hound" },
+    { "name": "Linux: a relative XDG_DATA_HOME is ignored", "platform": "linux", "env": { "XDG_DATA_HOME": "relative/dir" }, "home": "/home/<user>", "expected": "/home/<user>/.local/share/job-hound" },
+    { "name": "Linux: ~/.local/share/job-hound", "platform": "linux", "env": {}, "home": "/home/<user>", "expected": "/home/<user>/.local/share/job-hound" },
+    { "name": "Linux: JOB_HOUND_DATA_DIR, folded", "platform": "linux", "env": { "JOB_HOUND_DATA_DIR": "/srv/jh//data/../x/", "XDG_DATA_HOME": "/data/xdg" }, "home": "/home/<user>", "expected": "/srv/jh/x" },
+    { "name": "Linux: a relative JOB_HOUND_DATA_DIR is under the server's working folder", "platform": "linux", "env": { "JOB_HOUND_DATA_DIR": "data/jh" }, "home": "/home/<user>", "cwd": true, "expected": "<cwd>/data/jh" },
+    { "name": "macOS: ~/Library/Application Support/JobHound", "platform": "darwin", "env": { "XDG_DATA_HOME": "/data/xdg" }, "home": "/Users/<user>", "expected": "/Users/<user>/Library/Application Support/JobHound" },
+    { "name": "macOS: JOB_HOUND_DATA_DIR", "platform": "darwin", "env": { "JOB_HOUND_DATA_DIR": "/Volumes/Data/jh" }, "home": "/Users/<user>", "expected": "/Volumes/Data/jh" }
+  ],
+  "proofs": [
+    { "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "nonce": "0123456789abcdef0123456789abcdef", "proof": "66fc66f2575a06af5f464345a49885beccb7cf1f922c7d126d3fe36c31683e0c" },
+    { "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "nonce": "0123456789ABCDEF0123456789ABCDEF", "proof": "eb091d51260007d368195d65737626a6e7973a607146c020352f33ff03b56a95" },
+    { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "nonce": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "proof": "b00aac43702c20e19fecebc040e304eb097f2b6212cf5cebcbcd0c396a0d53b1" },
+    { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "nonce": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", "proof": "b30f7c9d99ef92113ce0e70242684d5783300f2e4fad4697b9e8f32c76184ccd" }
+  ],
+  "badNonces": [
+    "",
+    "0123456789abcdef0123456789abcde",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f900",
+    "0123456789abcdef0123456789abcdeg",
+    "0123456789abcdef 0123456789abcdef",
+    "0x0123456789abcdef0123456789abcdef"
+  ],
+  "localKey": {
+    "about": [
+      "The per-account local key, both sides of it: the server (apps/server/src/core/local-key.mjs, core/runfile.mjs)",
+      "and the shell (src-tauri/src/localkey.rs, runfile.rs). Every mac is lowercase hex HMAC-SHA256(secret bytes, text bytes).",
+      "keys: K (local-key.json's key) and its id, the first 8 hex digits of mac(K, 'job-hound id 1').",
+      "runIds: run = mac(S, 'job-hound run 1'), S being the 32 bytes run.json's secret encodes.",
+      "validFiles: local-key.json texts that give `key` (a leading byte order mark and unknown fields are ignored).",
+      "damagedFiles: texts that give no key. A file over 65536 bytes is damaged too; each side tests that on its own.",
+      "cookies: value 1.<born>.<mac(K, 'job-hound cookie 1|<port>|<born>')>, under the name jh_local_<port>_<id>.",
+      "pageTokens: 1.<id>.<born>.<mac(K, 'job-hound page 1|<port>|<born>')>.",
+      "headers: X-Job-Hound-Local 1.<seconds>.<mac(K, 'job-hound call 1|<port>|<seconds>|<run>')>.",
+      "tickets: 1.<expires>.<nonce>.<mac(S, 'job-hound open 1|<expires>|<nonce>')>; expires in milliseconds since 1970.",
+      "badTickets: texts that do not match the ticket pattern, so they are refused before any mac is made."
+    ],
+    "keys": [
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "id": "2f438455" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "id": "14ed9803" }
+    ],
+    "runIds": [
+      { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "run": "7f662c706fbb69bae69fb2857121b7fa41a973ad61bae01604a0fbdc885711b4" },
+      { "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "run": "34fb42abe46456a1168b7430357392a33b8923feb97bebdc5cda46af3f6e94f5" }
+    ],
+    "validFiles": [
+      { "name": "as Job Hound writes it", "text": "{\n  \"v\": 1,\n  \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\n  \"note\": \"Job Hound's key for this data folder. Anyone who can read this file can use this Job Hound as you. Do not share it.\"\n}\n", "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" },
+      { "name": "on one line, without the note", "text": "{\"v\":1,\"key\":\"1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100\"}", "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100" },
+      { "name": "a leading byte order mark", "text": "\ufeff{\"v\":1,\"key\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}", "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" },
+      { "name": "unknown fields are ignored", "text": "{\"key\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\"made\":\"2026-12-17\",\"v\":1,\"extra\":{\"a\":[1,2]}}", "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" },
+      { "name": "Windows line endings", "text": "{\r\n  \"v\": 1,\r\n  \"key\": \"1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100\"\r\n}\r\n", "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100" }
+    ],
+    "damagedFiles": [
+      { "name": "empty", "text": "" },
+      { "name": "not JSON", "text": "this is not JSON" },
+      { "name": "cut short", "text": "{\"v\": 1, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"" },
+      { "name": "something after the object", "text": "{\"v\": 1, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"} x" },
+      { "name": "an array", "text": "[1, \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"]" },
+      { "name": "null", "text": "null" },
+      { "name": "a string", "text": "\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"" },
+      { "name": "no v", "text": "{\"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "v 2", "text": "{\"v\": 2, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "v as text", "text": "{\"v\": \"1\", \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "v 0", "text": "{\"v\": 0, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "no key", "text": "{\"v\": 1}" },
+      { "name": "key null", "text": "{\"v\": 1, \"key\": null}" },
+      { "name": "key a number", "text": "{\"v\": 1, \"key\": 1234}" },
+      { "name": "key in capitals", "text": "{\"v\": 1, \"key\": \"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F\"}" },
+      { "name": "key 63 hex digits", "text": "{\"v\": 1, \"key\": \"00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "key 65 hex digits", "text": "{\"v\": 1, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0\"}" },
+      { "name": "key with a letter past f", "text": "{\"v\": 1, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1g\"}" },
+      { "name": "key with a space before it", "text": "{\"v\": 1, \"key\": \" 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" },
+      { "name": "key with a line end after it", "text": "{\"v\": 1, \"key\": \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\\n\"}" },
+      { "name": "two byte order marks", "text": "\ufeff\ufeff{\"v\":1,\"key\":\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}" }
+    ],
+    "cookies": [
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 8787, "born": 1797508800, "name": "jh_local_8787_2f438455", "value": "1.1797508800.450fc837a32fa79ed556b6d1aacde699aeb78832044d9d90a169367c2d386765" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 49213, "born": 1797508800, "name": "jh_local_49213_2f438455", "value": "1.1797508800.fbe44467ab23530308dd1d366f256c8a98c34b0ea772a0fde00c8a53da9995f4" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 8787, "born": 1797508801, "name": "jh_local_8787_2f438455", "value": "1.1797508801.7583c31a34f9688c7d994d8d6afb28c52ef536a4c97d0493d8963f1a479dcaa2" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "port": 8787, "born": 1797508800, "name": "jh_local_8787_14ed9803", "value": "1.1797508800.361b26ef7344928de2d6d4fdf1f3a3b45fa828faf2f9ede31d93ef99bf0ce13e" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "port": 1, "born": 0, "name": "jh_local_1_14ed9803", "value": "1.0.b76b71d39185b31a2e8399b6a8bb4dea7f34b3b5769a2cc7cd46ecceeffb4901" }
+    ],
+    "pageTokens": [
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 8787, "born": 1797508800, "token": "1.2f438455.1797508800.64068512fea5909a6ddb6b63d17e230c344cc33952bd43cf5fca9bafb81b4e25" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 49213, "born": 1797508800, "token": "1.2f438455.1797508800.acbc61760c78e06d31fd1767cdc4ac389d87dbf352fab07d05d334414eb421b5" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "port": 8787, "born": 1797508801, "token": "1.2f438455.1797508801.148e70d628e47c626673dfb5393ddcd3d10e7c33366009bb5cbfd5186f01140a" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "port": 8787, "born": 1797508800, "token": "1.14ed9803.1797508800.cbb13c50bb9f537450fbf959a0649a22d519091a99d88c879960ab2b9274d652" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "port": 65535, "born": 0, "token": "1.14ed9803.0.80ba9564d1c657d59c652a7eb76eedf3b751618594707f6d25460902d116e9dc" }
+    ],
+    "headers": [
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "run": "7f662c706fbb69bae69fb2857121b7fa41a973ad61bae01604a0fbdc885711b4", "port": 8787, "seconds": 1797508800, "value": "1.1797508800.00febc20f5bc38103dd0c04e7b731ebafe246fb37cda913ee93680e3cc4d0122" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "run": "7f662c706fbb69bae69fb2857121b7fa41a973ad61bae01604a0fbdc885711b4", "port": 49213, "seconds": 1797508800, "value": "1.1797508800.452cdc1e1b9ed750539d4450f8632fad636dbc535a483df621c07a31392f0a6c" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "run": "7f662c706fbb69bae69fb2857121b7fa41a973ad61bae01604a0fbdc885711b4", "port": 8787, "seconds": 1797508920, "value": "1.1797508920.26aab15d38c20adacead6a927175012742c85d4fc4ebef218a5662c0a9b2bf90" },
+      { "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "run": "34fb42abe46456a1168b7430357392a33b8923feb97bebdc5cda46af3f6e94f5", "port": 8787, "seconds": 1797508800, "value": "1.1797508800.42ac4bb611c0074ea0f277e96f658c4a4981416e07463baed7c8b8bec3258fe8" },
+      { "key": "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100", "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "run": "7f662c706fbb69bae69fb2857121b7fa41a973ad61bae01604a0fbdc885711b4", "port": 8787, "seconds": 1797508800, "value": "1.1797508800.372f72c233488aa8117a5269a96344ff49f547e6efa68aadc542edcb5053bae8" }
+    ],
+    "tickets": [
+      { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "expires": 1797508860000, "nonce": "0123456789abcdef0123456789abcdef", "ticket": "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126" },
+      { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "expires": 1797509400000, "nonce": "0123456789abcdef0123456789abcdef", "ticket": "1.1797509400000.0123456789abcdef0123456789abcdef.9f9a76f93d2a6a83feae2dc30266d3f9b4dafb1a43fdb1171cf9c723538f1cbf" },
+      { "secret": "deb75be9d2be4f36a922d7b3d88225993961cb2fb89e5e506c7714228c4cf64f", "expires": 1797508860000, "nonce": "ffffffffffffffffffffffffffffffff", "ticket": "1.1797508860000.ffffffffffffffffffffffffffffffff.416e2dfdf2594db42373c78b75b4ae3f4f8888d37f0bd319e4b3b935a5730ca9" },
+      { "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "expires": 1797508860000, "nonce": "0123456789abcdef0123456789abcdef", "ticket": "1.1797508860000.0123456789abcdef0123456789abcdef.bdc05671920fcf73000263a00af04ffabb6ae9b8a10259299f141c52a27169bf" },
+      { "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "expires": 1000000000000, "nonce": "00000000000000000000000000000000", "ticket": "1.1000000000000.00000000000000000000000000000000.d53b2574d06cfa10b4b0994a9ede664d53060257f1f60c70fcaa783fe77f380f" }
+    ],
+    "badTickets": [
+      "",
+      "1",
+      "2.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "01.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.01797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.999999999999.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.12345678901234567.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.0123456789ABCDEF0123456789ABCDEF.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.0123456789abcdef0123456789abcdef0.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc51260",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.A51C2959D8634446166C376F66D2628026ECE20F58AC9A5BCA04C60A9BDC5126",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126.",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126.x",
+      "1.-1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000..0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      " 1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc5126 ",
+      "1.1797508860000.0123456789abcdef0123456789abcdef.a51c2959d8634446166c376f66d2628026ece20f58ac9a5bca04c60a9bdc512g"
+    ]
+  }
+}

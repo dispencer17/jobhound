@@ -1,0 +1,16 @@
+# Line endings: LF in the repository and in the working tree, so a file
+# written on Windows does not show as changed on every line.
+* text=auto eol=lf
+
+# Binary: never touch these.
+*.png binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.docx binary
+*.doc binary
+*.xlsx binary
+
+# Windows-only tooling that wants CRLF.
+*.ps1 text eol=crlf

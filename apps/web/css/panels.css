@@ -1,0 +1,162 @@
+/* The two Agent panel sections added for the local app: "AI providers &
+   models" (js/providers.js, ids and classes pv-) and "Phone access"
+   (js/phone.js, ph-), then setup: the walk-through (js/onboarding.js, wt-),
+   the factor editor and the Setup panel (js/setup.js, fe- and su-) and the
+   "Finish setup" bar. They reuse the panel's own classes from app.css
+   (.agsection, .agsched, .agtoggle, .switch, .filerow, .agnote, .agwarn,
+   .agadv, .btn); only what is new is here, in app.css's colour variables. */
+
+/* agent.js puts each section in a wrapper <div>, which makes it a :first-child,
+   and app.css's `.agsection:first-child` would then drop the line above it. */
+.agsection.pvsection,.agsection.phsection{border-top:1px solid var(--border);padding-top:14px}
+
+/* short lines of text; <div>/<span>, not <p>, so `.modal p` doesn't restyle them */
+.pvlead{font-size:12.5px;color:var(--muted);line-height:1.5;margin:0 0 8px}
+.pvh{font-size:12px;font-weight:600;color:var(--text);margin:12px 0 2px}
+.pvnote{display:block;font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45}
+.pvnote b{color:var(--text)}
+.pvgone{font-size:12px;color:var(--accent3);margin-top:4px;line-height:1.45}
+.pvmsg{display:block;font-size:12px;color:var(--muted2);margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
+.pvmsg:empty{display:none}
+.agrow .pvmsg{display:inline;margin-top:0}
+.pvmsg.good{color:var(--good)}
+.pvmsg.bad{color:var(--poor)}
+.pvmsg.warn{color:var(--accent3)}
+
+/* one row per AI program */
+.pvlist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.pvrow{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-width:0}
+.pvtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pvname{flex:1 1 160px;min-width:0;font-weight:600;font-size:13px;color:var(--text);overflow-wrap:anywhere}
+.pvstatus{font-size:12px;font-weight:600;color:var(--muted)}
+.pvstatus.good{color:var(--good)}
+.pvstatus.warn{color:var(--accent3)}
+.pvstatus.bad{color:var(--poor)}
+.pvdetail{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
+.pvdetail code,.phpair code,.phaddr code{background:var(--bg2);border:1px solid var(--border);border-radius:4px;padding:0 5px;
+  font-size:11.5px;word-break:break-all}
+.pvmore{margin-top:6px}
+.pvmore>summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.pvpath{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:6px}
+.pvpath label{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
+
+/* the model choices: they wrap instead of making a phone scroll sideways */
+.pvsel{margin:4px 0 2px}
+.pvsel label{flex:0 1 220px;min-width:0}
+.pvsel select{width:100%;max-width:100%;min-width:0}
+.pvsteps{margin-top:12px}
+.pvstep{border-top:1px dashed var(--border);padding:8px 0 2px}
+.pvlead+.pvstep{border-top:none}
+.pvstepname{font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:2px}
+
+/* phone access */
+.phstate{font-size:13px;font-weight:600;color:var(--text)}
+.phbinds{border:1px solid var(--border);border-radius:10px;padding:4px 12px 6px;margin:10px 0;min-width:0}
+.phbinds legend{font-size:11.5px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
+.phbind span{min-width:0}
+.phbindhint{display:block;font-size:11.5px;color:var(--muted2);margin-top:2px;line-height:1.45;font-weight:400}
+.phbindhint.warn{color:var(--accent3)}
+.phmessage{margin:8px 0}
+.phaddrs{margin:8px 0}
+.phaddr{margin:2px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.8}
+.phpair{background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;min-width:0}
+.phpairgrid{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:8px 0}
+/* A QR code needs dark on light to scan, whatever the page's colours. */
+.phqr{display:block;width:176px;height:176px;max-width:100%;background:#fff;padding:6px;border-radius:8px}
+.phcode{font:700 30px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--text);
+  font-variant-numeric:tabular-nums}
+.phdevices{margin-top:12px}
+.filerow.phdev{flex-wrap:wrap}
+.phdev .pill{margin-left:4px;color:var(--accent);border-color:var(--border2)}
+.phconfirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-basis:100%;font-size:12.5px;color:var(--text);line-height:1.45}
+
+/* A program that isn't on the computer: its switch shows off and can't be moved. */
+.switch input:disabled+.track{opacity:.45;cursor:not-allowed}
+.switch input:focus-visible+.track{outline:2px solid var(--accent);outline-offset:2px}
+
+/* the citizenship question, in the profile form and the walk-through */
+.pfask{border:1px solid var(--border);border-radius:10px;padding:6px 12px 8px;margin:8px 0;min-width:0}
+.pfask legend{font-size:13px;color:var(--text);padding:0 6px;line-height:1.45}
+.pfradios{display:flex;flex-wrap:wrap;gap:4px 18px}
+
+/* ---------- setup: the "Finish setup" bar (onboarding.js) ---------- */
+.setupbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:9px 14px;
+  border:1px solid #5a4326;background:rgba(246,173,85,.08);border-radius:10px;font-size:13px;color:var(--text)}
+.setupbar[hidden]{display:none}
+
+/* ---------- setup: the walk-through (onboarding.js, ids wt-) ---------- */
+.wt{position:relative}
+.wtclose{position:absolute;top:-6px;right:-6px;background:none;border:none;color:var(--muted);font-size:18px;line-height:1;
+  padding:6px 8px;border-radius:6px;cursor:pointer}
+.wtclose:hover{color:var(--text);background:var(--bg3)}
+.modal p.wtprog{font-size:11.5px;color:var(--muted2);margin:0 0 4px;text-transform:uppercase;letter-spacing:.05em}
+.wtsteps{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0 0 12px;padding:0}
+.wtsteps li{font-size:11px;color:var(--muted2);padding:2px 8px;border-radius:999px;border:1px solid var(--border)}
+.wtsteps li.past{color:var(--muted);border-color:var(--border2)}
+.wtsteps li.now{color:var(--bg);background:var(--accent);border-color:var(--accent);font-weight:600}
+.wt h2:focus{outline:none}
+.wt h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.wtbody{max-height:min(60vh,560px);overflow:auto;padding-right:4px}
+.wtlabel{display:block;font-size:13px;color:var(--text);margin:12px 0 4px}
+.wtlabel:first-child{margin-top:0}
+.wtfile{border:1px dashed var(--border2);border-radius:10px;padding:10px 12px;margin-top:12px}
+.modal .wtfile p{margin:0}
+.wtweigh{border:1px solid var(--border);border-radius:10px;padding:6px 12px 8px;margin:12px 0 4px;min-width:0}
+.wtweigh legend,.feradios legend{font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
+.wtsum{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0 0 12px;font-size:13px}
+.wtsum dt{color:var(--muted)}
+.wtsum dd{margin:0;color:var(--text);overflow-wrap:anywhere}
+.modal p.wterr,.modal p.suerr,.modal p.feerr{color:var(--poor);font-size:13px;margin:8px 0 0}
+.modal p.wterr:empty,.modal p.suerr:empty,.modal p.feerr:empty{display:none}
+.wtactions{align-items:center}
+
+/* ---------- setup: the factor editor (setup.js, ids fe-) ---------- */
+.fegroup{border:1px solid var(--border);border-radius:10px;padding:4px 12px 8px;margin:10px 0;min-width:0}
+.fegroup legend{font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
+.ferow{display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-top:1px dashed var(--border)}
+.ferow:first-of-type{border-top:none}
+.ferow>input[type=checkbox]{accent-color:var(--accent);margin-top:3px;flex:0 0 auto;width:16px;height:16px}
+.fetext{flex:1 1 auto;min-width:0;font-size:13px;color:var(--text);cursor:pointer}
+.ferow.fixed .fetext,.ferow.own .fetext{cursor:default}
+.femean{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:1px}
+.fealways{flex:0 0 auto;font-size:10.5px;color:var(--good);border:1px solid #2b4a33;background:#14251a;border-radius:999px;padding:1px 7px;margin-top:2px}
+.ferow.own code{font-size:11px}
+.feconfirm{flex-wrap:wrap;align-items:center}
+.modal .feconfirm p{flex-basis:100%;margin:0 0 4px;color:var(--text)}
+.fehousing{padding:8px 0 4px 26px;border-top:1px dashed var(--border);font-size:12.5px;color:var(--muted)}
+.fehousing select.edit{width:auto;display:inline-block;margin:0 0 6px 6px}
+.feradios{border:none;padding:0;margin:6px 0;min-width:0}
+.feradios legend{padding:0}
+.feadd{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.feform{background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin-top:10px}
+.feform h4{margin:0 0 4px;font-size:13.5px;color:var(--text)}
+.feform label[for^="fe-"]:not(.check){display:block;font-size:12px;color:var(--muted);margin:10px 0 3px}
+.feform .edit{background:var(--bg2)}
+.feactions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+
+/* ---------- setup: the Setup panel (setup.js, ids su-) ---------- */
+.susection{border-top:1px solid var(--border);padding:12px 0}
+.susection h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);margin:0 0 6px}
+#su-status p{margin:0 0 6px;color:var(--text)}
+.sunotice{background:rgba(246,173,85,.08);border:1px solid #5a4326;border-radius:10px;padding:10px 12px;margin:10px 0}
+.modal .sunotice p{margin:0 0 6px;color:var(--text)}
+.surow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:3px 0}
+.supacks{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.supack{display:flex;align-items:flex-start;gap:10px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.supack input{accent-color:var(--accent);margin-top:3px;flex:0 0 auto;width:16px;height:16px}
+.supack label{flex:1 1 auto;min-width:0;font-size:13px;color:var(--text);cursor:pointer}
+.supackwho{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
+.suown{margin:4px 0;padding-left:18px;font-size:13px;color:var(--text)}
+
+@media(max-width:680px){
+  .pvsel label{flex-basis:100%}
+  .phcode{font-size:26px}
+  .wtbody{max-height:none}
+  .wtsum{grid-template-columns:1fr}
+  .wtsum dd{margin-bottom:4px}
+  .fehousing{padding-left:0}
+}
+
+@media(prefers-reduced-motion:reduce){
+  .switch .track,.switch .track::before{transition:none}
+}

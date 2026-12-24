@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job Hound</title>
+<link rel="stylesheet" href="shell.css">
+<script src="problem.js" defer></script>
+</head>
+<body class="problem">
+  <h1>Job Hound could not start</h1>
+  <p id="message">Something went wrong while starting Job Hound.</p>
+  <p class="muted">The last lines of the server's log:</p>
+  <pre id="lines">(nothing)</pre>
+  <div class="buttons">
+    <button id="retry" class="primary" type="button">Try again</button>
+    <button id="logs" type="button">Open the log folder</button>
+    <button id="quit" type="button">Quit</button>
+  </div>
+  <p id="status" class="muted" role="status"></p>
+</body>
+</html>

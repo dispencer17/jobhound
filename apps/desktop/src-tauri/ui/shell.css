@@ -1,0 +1,48 @@
+/* The shell's own two pages (starting, problem). Colours from apps/web. */
+:root {
+  --bg: #0d1117; --panel: #161b22; --border: #2a3343; --text: #e6edf3;
+  --muted: #9aa7b8; --accent: #4fd1c5; --bad: #f85149;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+  display: flex; flex-direction: column; padding: 24px; gap: 14px;
+  user-select: none; cursor: default;
+}
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: 13px; }
+
+/* Starting */
+body.starting { align-items: center; justify-content: center; text-align: center; }
+.spinner {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 3px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+/* Shown only if starting takes longer than usual. */
+.slow { opacity: 0; animation: appear 0.4s ease 12s forwards; }
+@keyframes appear { to { opacity: 1; } }
+
+/* Problem */
+.problem h1 { color: var(--bad); }
+#message { user-select: text; cursor: text; }
+pre {
+  flex: 1 1 auto; min-height: 80px; overflow: auto; margin: 0; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  font: 12px/1.4 Consolas, "Cascadia Mono", ui-monospace, monospace; color: var(--muted);
+  white-space: pre-wrap; word-break: break-word; user-select: text; cursor: text;
+}
+.buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+button {
+  font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; padding: 7px 16px; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #062b28; border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: 0.6; cursor: default; }
+#status { min-height: 1.2em; }

@@ -1,0 +1,28 @@
+{
+  "name": "job-hound-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "start": "npm start --workspace=@job-hound/server",
+    "open": "npm run open --workspace=@job-hound/server --",
+    "test": "npm run test:packages && npm run test:server && npm run test:web && npm run test:desktop",
+    "test:runtime": "npm test --workspace=@job-hound/agent-runtime",
+    "test:gate": "npm test --workspace=@job-hound/browser-gate-mcp",
+    "test:packages": "node --test packages/agent-runtime/test/*.test.mjs packages/browser-gate-mcp/test/*.test.mjs",
+    "test:server": "node --test \"apps/server/test/**/*.test.mjs\"",
+    "providers:check": "node packages/agent-runtime/src/cli-check.mjs",
+    "test:web": "node --test \"apps/web-test/**/*.test.mjs\" && node apps/web-test/smoke.mjs",
+    "test:desktop": "node --test \"apps/desktop/test/**/*.test.mjs\"",
+    "desktop:build": "npm run build --workspace=@job-hound/desktop",
+    "desktop:verify": "npm run verify --workspace=@job-hound/desktop"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

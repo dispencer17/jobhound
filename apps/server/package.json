@@ -1,0 +1,30 @@
+{
+  "name": "@job-hound/server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Job Hound's local server: SQLite data, documents, the task engine, the search / tailor / apply pipelines on the user's own AI subscription, and phone access over Tailscale.",
+  "bin": {
+    "job-hound": "./src/index.mjs"
+  },
+  "exports": {
+    ".": "./src/app.mjs"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "open": "node src/open-browser.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "import:supabase": "node src/import/supabase.mjs"
+  },
+  "dependencies": {
+    "@job-hound/agent-runtime": "*",
+    "@job-hound/browser-gate-mcp": "*",
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

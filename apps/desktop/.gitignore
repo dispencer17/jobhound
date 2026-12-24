@@ -1,0 +1,8 @@
+# Build output and staged resources (made by scripts/stage.mjs and tauri build)
+/staged/
+/src-tauri/target/
+/src-tauri/gen/
+# Screenshots and results of scripts/verify.mjs
+/verify-out/
+# What scripts/release.mjs makes for each release (installer, .sig, latest.json, notes)
+/release-out/

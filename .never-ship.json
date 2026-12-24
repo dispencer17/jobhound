@@ -1,0 +1,5 @@
+{
+  "about": "Names of folders and files a desktop build must never hold, wherever they are (apps/desktop/scripts/stage.mjs reads this). Add the names of any private folders or files you keep in your copy of the repository.",
+  "folders": [],
+  "files": []
+}

@@ -1,0 +1,14 @@
+{
+  "about": "Packages the desktop app ships although their licence is not on the permissive list in scripts/lib/licences.mjs. scripts/stage.mjs refuses any such package that is not listed here with the same name, version and licence, so a new one, or a new version of one, is looked at before it ships. decision: \"ship\" once the owner has read the terms and agreed (put the date in \"decided\"); \"pending\" ships, with a warning in the stage report, until they have. The Claude program package that --with-claude adds (@anthropic-ai/claude-agent-sdk-win32-x64, \"SEE LICENSE IN LICENSE.md\") is not listed, so stage.mjs --with-claude refuses until the owner adds it.",
+  "packages": [
+    {
+      "name": "@anthropic-ai/claude-agent-sdk",
+      "version": "0.3.337",
+      "licence": "SEE LICENSE IN README.md",
+      "decision": "ship",
+      "listed": "2026-12-11",
+      "decided": "2026-12-17",
+      "note": "Its LICENSE.md reads: all rights reserved, use subject to Anthropic's legal agreements (https://code.claude.com/docs/en/legal-and-compliance). The server's Claude driver needs it to run the user's own Claude Code. The owner decided on 2026-12-17 to ship it the way T3 Code does: the SDK's JavaScript ships, listed with Anthropic's notice in THIRD-PARTY-LICENSES.txt; the Claude program itself does not ship, and each person runs their own installed Claude Code under their own agreement with Anthropic. Checked against an installed T3 Code the same day: its server bundle carries the SDK, its third-party licence list carries the same notice, and it holds no Claude program."
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shell-pages",
+  "description": "The shell's own starting and problem pages, served from the app's bundled files (ui/) in windows labelled shell-<n>. They may call exactly the three commands the problem page needs. No capability names the main window, and none has a remote URL, so the page from the local server (http://127.0.0.1:<port>) can call no command and no plugin.",
+  "windows": ["shell-*"],
+  "permissions": ["allow-retry", "allow-open-log-folder", "allow-quit"]
+}

@@ -1,0 +1,4 @@
+{
+  "about": "Where the desktop app looks for updates: a public GitHub repository, as \"owner/name\". Its Releases hold the installers and latest.json. Empty means a build never checks for updates. Update files must be signed with the private half of the key whose public half is update-key.pub beside this file; whoever publishes the releases keeps that private half, never in a repository.",
+  "github": "dispencer17/jobhound"
+}

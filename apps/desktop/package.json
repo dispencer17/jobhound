@@ -1,0 +1,25 @@
+{
+  "name": "@job-hound/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Job Hound's desktop app: a small Tauri shell that starts the local server on a bundled Node, shows the web app in a window and keeps it running in the tray.",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "stage:check": "node scripts/stage.mjs --check",
+    "tauri": "tauri",
+    "build:exe": "node scripts/build.mjs --no-bundle",
+    "build": "node scripts/build.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:update": "node scripts/verify-update.mjs",
+    "verify:browser": "node scripts/verify-browser.mjs",
+    "set-version": "node scripts/version.mjs",
+    "release": "node scripts/release.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

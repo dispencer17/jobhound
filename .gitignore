@@ -1,0 +1,21 @@
+# Installed packages and what the builds make. apps/desktop/.gitignore names
+# the desktop app's own build folders too; these catch them wherever they land.
+node_modules/
+staged/
+target/
+verify-out/
+release-out/
+dist/
+
+# Secrets are never committed: the update signing key, settings files with
+# keys in them, anything named like one.
+*.key
+*.pem
+.env
+.env.*
+*.local.json
+
+# Operating system and editor noise
+Thumbs.db
+desktop.ini
+.DS_Store

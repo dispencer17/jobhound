@@ -1,0 +1,20 @@
+{
+  "name": "@job-hound/agent-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Reusable multi-provider local subscription agent runtime (Claude, Google Antigravity/ACP, OpenAI Codex). Modeled on T3 Code's driver/adapter architecture.",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.302"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

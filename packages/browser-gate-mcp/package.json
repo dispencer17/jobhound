@@ -1,0 +1,24 @@
+{
+  "name": "@job-hound/browser-gate-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Provider-agnostic MCP safety proxy around @playwright/mcp: enforces tool allowlist, upload allowlist, and hard pre-submit lock for any MCP-capable AI agent (Claude, Antigravity/Neon, Codex).",
+  "bin": {
+    "browser-gate-mcp": "./src/server.mjs"
+  },
+  "exports": {
+    ".": "./src/gate.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@job-hound/agent-runtime": "*",
+    "@playwright/mcp": "^0.0.83"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

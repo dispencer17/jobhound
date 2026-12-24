@@ -1,0 +1,131 @@
+# Job Hound's release: for a pushed tag v<x.y.z>, build the Windows
+# installer, sign it, check it, and publish it as this repository's newest
+# release, where installed copies look for updates
+# (releases/latest/download/latest.json).
+#
+# The work is apps/desktop/scripts/release.mjs's; "Making a release" in
+# apps/desktop/README.md says how a release is made, by this workflow or by
+# hand. It refuses unless the tag is v<the version in the code>, this is the
+# repository apps/desktop/update-source.json names, the tree is clean, and
+# (before publishing) no release here is as new.
+#
+# Two jobs, so the update signing key is never where the code is built:
+#   build    compiles everything (hundreds of crates and their build
+#            scripts, npm tools) with no secret and read-only access, and
+#            hands the unsigned installer on as an artifact for a day;
+#   publish  checks the code out again, installs the packages the lock file
+#            names with no install scripts, takes the installer, signs it
+#            (tauri signer, in a process of its own), checks it and
+#            publishes it. Only this job runs in the "release" environment,
+#            whose secrets TAURI_SIGNING_PRIVATE_KEY (the key file's whole
+#            text) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (its password) only
+#            jobs in that environment can read; set its deployment rule to
+#            tags v* (apps/desktop/README.md, "Once, before the first
+#            release", says how). Nothing prints them.
+#
+# Runs only for a tag pushed to this repository: never for a pull request,
+# and never in a fork (each job's "if" below). One release runs at a time,
+# whatever its tag, so an older tag never publishes after a newer one.
+# Every action is pinned to a full commit SHA, its version in the comment.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Nothing by default; each job below gets only what it needs.
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the Windows installer (no signing key)
+    if: github.event.repository.fork == false
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token left in .git/config for the steps that follow.
+          persist-credentials: false
+
+      - name: Node 24 (copied into the app; apps/desktop/licences holds its licence)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14.0"
+          # No cache: a release is built from what npm ci fetches, nothing restored.
+          package-manager-cache: false
+
+      - name: Rust stable (rustup is on the runner)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Install the packages the lock file names (no install scripts; none is needed)
+        run: npm ci --ignore-scripts
+
+      - name: Test
+        run: npm test
+
+      - name: Build and check the installer
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node apps/desktop/scripts/release.mjs --build-only --tag "$env:TAG"
+
+      - name: Hand the unsigned installer to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-build
+          path: apps/desktop/release-out/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Sign, check and publish
+    needs: build
+    if: github.event.repository.fork == false
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # to create the release and upload its files
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14.0"
+          package-manager-cache: false
+
+      - name: Install the packages the lock file names (for tauri signer; no install scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Take the build job's installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-build
+          path: apps/desktop/release-out/
+
+      - name: Sign, check and publish the release
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/release.mjs --from-build --publish --tag "$env:TAG"
