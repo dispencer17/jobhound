@@ -929,9 +929,10 @@ describe("proxy: broken input and a dead browser", () => {
       assert.ok(r.isError);
       assert.match(r.text, /may still have/i);
       assert.match(r.text, /snapshot/i);
+      assert.ok(!(await px.call("browser_snapshot", {})).isError, "the proxy carries on");
+      // Read after that answer: upstream takes messages in order, so by now it has logged the cancel.
       const waitCall = px.upstreamCalls("browser_wait_for")[0];
       assert.ok(px.log().some(e => e.event === "notification" && e.method === "notifications/cancelled" && e.params.requestId === waitCall.id), "upstream is told to stop");
-      assert.ok(!(await px.call("browser_snapshot", {})).isError, "the proxy carries on");
     });
   });
 

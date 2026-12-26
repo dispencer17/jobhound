@@ -45,7 +45,7 @@ export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** A fresh folder outside the repo; real path so Windows short names never confuse a path check. */
 export function tempDir(prefix = "jh-int-") {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 /** Delete a folder; Windows may still be letting go of a file a child process had open. */

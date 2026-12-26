@@ -230,7 +230,7 @@
     "apps/server/test/integration/data.test.mjs": "7cf89ac10b9b8bcfe764157ad3102b20789b76303e8a4328d8b76420080cab50",
     "apps/server/test/integration/exit-with-parent.test.mjs": "2d9c294759430a9e0b09db0fee82b7644a9a81b32144e7b8ec082e188b713f89",
     "apps/server/test/integration/fixtures/boot-child.mjs": "53ed853dc34b855a69921eeafc5cd3208b4ddaa0adabb37bed7693ed1a157289",
-    "apps/server/test/integration/helpers.mjs": "33676eee7f895b7bae0e51322afea1d5c56383de0fb76694e24cda2420682160",
+    "apps/server/test/integration/helpers.mjs": "3400dd16148c31ab7a5f56433a5b9bf00bc56d6e11cce4e6df149bd2f9798355",
     "apps/server/test/integration/local-key.test.mjs": "31d185d384b1cd91b74c753087fd9012c7736b1136fd8eb18135eed67f66c23f",
     "apps/server/test/integration/models.test.mjs": "dcc0aac56faff091710ed67e56601be5423a37e679f2071846a7ba60bf3e6765",
     "apps/server/test/integration/one-server-per-folder.test.mjs": "918f45f19bde3cdf04779033719414787fc9359511e33e02d3f1dc5dc332f1c3",
@@ -418,7 +418,7 @@
     "packages/agent-runtime/test/fixtures/stand-in-browser.mjs": "6e9244458c08e4e07f1577e0141bfce12e768bac6fa0a6b452d409f8c65ec928",
     "packages/agent-runtime/test/json.test.mjs": "4fb62c273abbfa73055590ba41ba23fa682eecb1d2e2ecfde3b58cf1eeb1b9f0",
     "packages/agent-runtime/test/registry.test.mjs": "4ec5cac534ab153669922437e6af3887d5bc77af5f14b379e26075be2199a4e0",
-    "packages/agent-runtime/test/setup.test.mjs": "69e78d6b5f4998b7605234b16aed0a8cfefbcc8f07633ae3a2058186c2f4df0e",
+    "packages/agent-runtime/test/setup.test.mjs": "7822c2364358a99225f1b8842f38f6aecfc681ce3c6e4c1f5a3b56f6bdebe69b",
     "packages/browser-gate-mcp/README.md": "44e78b16d68c57900c125d041265ad94bcb8c6193db3a110c3e42b0595e95cc7",
     "packages/browser-gate-mcp/package.json": "e328236f1992cdae44989719f748c7558bc339ea8d79435a9cd418efa1843167",
     "packages/browser-gate-mcp/src/approval.mjs": "47c84d3783f61283a0f8f8510d3a81987015f2d7a9fe716b2ebd9fc928ac1986",
@@ -434,7 +434,7 @@
     "packages/browser-gate-mcp/test/leftovers.test.mjs": "f3c23c6080da9d2f2c5545e63275844af1cac6ed970f6328a0df22c76ebcd946",
     "packages/browser-gate-mcp/test/observe.test.mjs": "c88d0c7e698ada2a7a0c6862e10291a4a725db1865107ebfc79a42aba17cbf95",
     "packages/browser-gate-mcp/test/playwright-mcp-0.0.83-tools.json": "3bab5cfbe9d59d1a197893c1a3fb8aa427adfd52fd767137198cc48fd2e47306",
-    "packages/browser-gate-mcp/test/proxy.test.mjs": "7e80916214566a6d64068f4d698d639361a9c97ec1fbd7efe674e5b200ca4ae1",
+    "packages/browser-gate-mcp/test/proxy.test.mjs": "3ba0a33df94463a5936bcd66ee6587768bf6e22417001528b10b06472a99280e",
     "packages/browser-gate-mcp/test/real-browser.test.mjs": "97ae76a1e651c67b8729fb8e7dfbe5b480fe3ea39d33572bf6585db72b46a830",
     "packages/browser-gate-mcp/test/upstream.test.mjs": "952f08a4db2afdc67bb2243035bc03e2fc7e762a552fe5d35a38894b1a8349b5"
   }

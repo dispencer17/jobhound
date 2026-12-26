@@ -4,7 +4,7 @@
 // the real Windows PowerShell, so those tests need Windows.
 import { describe, it, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,8 +25,9 @@ const MB = 1024 * 1024;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The temp folder this process hands out is a private one, so a test can say
-// that nothing was left in it.
-const root = mkdtempSync(join(tmpdir(), "jh-setup-test-"));
+// that nothing was left in it. By its long name: TEMP can hold a short one
+// (RUNNER~1), and PowerShell reports the long one.
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "jh-setup-test-")));
 const temp = join(root, "temp");
 const saved = {};
 before(() => {
