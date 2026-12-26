@@ -18,6 +18,7 @@ import {
   cmdShimTarget,
   defaultCliDirs
 } from "../src/index.mjs";
+import { launcherChain, launcherPrograms } from "../src/binary.mjs";
 
 const onWindows = process.platform === "win32";
 const made = [];
@@ -452,6 +453,49 @@ describe("cmdShimTarget: what an npm / pnpm .cmd launcher starts", () => {
   });
 });
 
+describe("which processes end with a .cmd launcher", { skip: !onWindows && "Windows only" }, () => {
+  const program = path => ({ name: path.split("\\").at(-1), path });
+
+  it("cmd.exe, node.exe, and what is installed with the launcher; a browser is not, wherever it lies", () => {
+    const home = tempDir();
+    const npm = join(home, "npm");
+    const own = launcherPrograms(touch(npm, "fakecli.cmd", NPM_CMD_SHIM));
+    for (const path of [
+      "C:\\Windows\\System32\\cmd.exe", "D:\\Tools\\Node\\node.exe",
+      join(npm, "fakecli.exe"), join(npm, "node_modules", "fakecli", "vendor", "x64", "fakecli.exe"),
+      join(npm, "node_modules", "@demo", "fakecli-win32-x64", "fakecli.exe").toUpperCase()
+    ]) assert.equal(own(program(path)), true, path);
+    for (const path of [
+      "C:\\Program Files\\Browser\\browser.exe", join(home, "browser.exe"), join(npm, "Browser", "browser.exe"), join(npm, "node_modules-2", "browser.exe")
+    ]) assert.equal(own(program(path)), false, path);
+    assert.equal(own({ name: "browser.exe", path: "" }), false, "one whose place Windows does not tell");
+  });
+
+  it("a launcher of the user's own in a wide folder: only what lies right beside it", () => {
+    const home = tempDir();
+    const own = launcherPrograms(touch(home, "mine.cmd", "@echo off\r\n\"C:\\Tools\\demo.exe\" %*\r\n"));
+    assert.equal(own(program(join(home, "demo.exe"))), true);
+    assert.equal(own(program(join(home, "AppData", "Local", "Browser", "browser.exe"))), false);
+  });
+
+  it("follows the chain down to the first that is not its own, and is not misled by an id used twice", () => {
+    const p = (pid, parent, started, name) => ({ pid, parent, started, name, path: "" });
+    const own = ({ name }) => name !== "browser.exe";
+    const root = new Map([[10, { started: 100, ended: Infinity }]]);
+    const chain = launcherChain([
+      p(13, 12, 130, "native.exe"), p(12, 10, 120, "node.exe"),     // in any order
+      p(14, 13, 140, "browser.exe"), p(15, 14, 150, "node.exe"),    // what a browser starts is the browser's
+      p(16, 10, 90, "node.exe"),                                    // older than the launcher: its parent was another process 10
+      p(17, 99, 160, "node.exe"), p(10, 1, 100, "cmd.exe")
+    ], root, own);
+    assert.deepEqual(chain.map(x => x.pid), [12, 13]);
+
+    // The launcher ended at 200, and 10 is some other process since.
+    const gone = new Map([[10, { started: 100, ended: 200 }]]);
+    assert.deepEqual(launcherChain([p(10, 1, 300, "other.exe"), p(20, 10, 310, "node.exe"), p(21, 10, 199, "node.exe")], gone, own).map(x => x.pid), [21]);
+  });
+});
+
 describe("defaultCliDirs(\"claude\"): where Claude Code's installers put it", () => {
   it("the native installer's ~/.local/bin comes first", () => {
     assert.equal(defaultCliDirs("claude")[0], join(homedir(), ".local", "bin"));
@@ -462,6 +506,16 @@ describe("defaultCliDirs(\"claude\"): where Claude Code's installers put it", ()
     const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
     const dirs = defaultCliDirs("claude");
     assert.ok(dirs.includes(join(localApp, "Microsoft", "WinGet", "Links")), dirs.join("\n"));
+    assert.ok(dirs.includes(join(appData, "npm")), dirs.join("\n"));
+  });
+});
+
+describe("defaultCliDirs(\"codex\"): where Codex's installers put it", () => {
+  it("on Windows its own installer's folder comes first, then npm's", { skip: !onWindows && "Windows only" }, () => {
+    const localApp = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
+    const dirs = defaultCliDirs("codex");
+    assert.equal(dirs[0], join(localApp, "Programs", "OpenAI", "Codex", "bin"));
     assert.ok(dirs.includes(join(appData, "npm")), dirs.join("\n"));
   });
 });

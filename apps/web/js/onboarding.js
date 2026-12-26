@@ -8,9 +8,12 @@
 // weights and no setup row (data from before setup existed) it does not show;
 // the Setup panel says setup was never reviewed. A walk-through left without "Finish later" (the window
 // closed) opens again at its step. "Finish later" keeps the step and a small
-// "Finish setup" bar until it is done. A paired phone never shows it: the
-// setup can only be changed on the computer, so a phone whose computer hasn't
-// finished it says so in one line.
+// "Finish setup" bar until it is done. A paired device never shows it: the
+// setup can only be changed on the computer Job Hound runs on, so a device
+// says in one line when it isn't finished there.
+//
+// In the desktop program the first step also links to another computer's Job
+// Hound (CONNECT_PATH below).
 //
 // Also keeps the "not-empty empty state" (#emptystate) so a fresh dashboard
 // reads as "agent pending", not "broken".
@@ -24,7 +27,7 @@ import { on, emit, esc, inTurn } from "./util.js";
 import { STEPS, BUILT_IN, getSetup, hasSetupRow, refreshSetup, updateSetup } from "./setup-store.js";
 import { createFactorEditor, packsHTML, togglePack, loadCatalog, loadSetupFile, errorText } from "./setup.js";
 import { splitList, joinList, splitPlaces, joinPlaces, CLEARANCE_QUESTION, clearanceChoice, clearanceRadiosHTML, checkedClearance, withClearance, parseMoney } from "./profile.js";
-import { createProvidersModel, providerListHTML, usable } from "./providers.js";
+import { createProvidersModel, providerListHTML, shownProviders, setupOffers, usable, autoPick, holdFocus, keepFresh, wireSetup } from "./providers.js";
 import { getPrefs } from "./kv.js";
 
 const $ = id => document.getElementById(id);
@@ -149,9 +152,9 @@ export function wherePatch(cur, { home = "", places = [], remote = false, move =
 
 // ---------- the walk-through ----------
 export const DONE_TITLE = "You're set";
-export const DONE_TEXT = "Finish switches on the weekly search. Your agent's first search starts as soon as an AI provider is connected — see AI providers & models in ⚙ Agent. " +
+export const DONE_TEXT = "Finish switches on the weekly search. Your agent's first search starts as soon as an AI provider is connected — see AI providers & models in Agent. " +
   "After that it searches every week while Job Hound is running on your computer, and its finds appear here, scored and sourced. " +
-  "Change any of this later in ⚙ Agent → Setup, and add roles yourself with + Add job.";
+  "Change any of this later in Agent → Setup, and add roles yourself with Add role.";
 
 const TITLES = {
   welcome: "Welcome to Job Hound", work: "The work you want", where: "Where you live and work",
@@ -164,15 +167,24 @@ const WEIGH = [
   ["location", "Location first", "Living costs, schools and getting around count most."],
   ["career", "Career first", "Growth and what the job leads to count most."],
   ["comp", "Pay first", "Pay counts most."],
-  ["self", "I'll set these myself", "⚖ Priorities opens when you finish."],
+  ["self", "I'll set these myself", "Priorities opens when you finish."],
   ["keep", "Keep the weights I have", "Nothing changes."]
 ];
 
-const PHONE_LINE = "Setup isn't finished on your computer yet. Finish it in Job Hound on the computer; it can't be changed from a phone.";
+const PHONE_LINE = "Setup isn't finished yet. Finish it on the computer Job Hound runs on; it can't be changed from this device.";
+
+// For someone who has Job Hound on another computer already: the desktop
+// program can open that one here instead. It says so in the page of this
+// computer's own Job Hound (window.__JH_DESKTOP__), and catches a visit to
+// this address to open its own page for it. The server has no such address,
+// so the link is there only when the program said it can. Later on, the same
+// thing is in the menu of the program's icon by the clock.
+const CONNECT_PATH = "/desktop/connect";
+const canConnect = () => globalThis.__JH_DESKTOP__?.connect === true;
 
 // The open walk-through, or null:
 // { step, catalog, profile, editor, weigh, appliedWeigh, hadWeights, snapshot,
-//   packs, ai, busy, replaced }
+//   packs, ai, busy, replaced, connect }
 let wt = null;
 // What the last check found: { computer, profile, hasData }; the bar needs it.
 let seen = null;
@@ -196,15 +208,34 @@ function initialWeigh() {
   return m && m.kind === "builtin" ? m.id : "keep";
 }
 
+/** The names of the AI programs a search can use now: the ready ones, else the one “Choose for me” falls back on. */
+function connectedNames(providers) {
+  const ready = providers.filter(usable).map(p => p.displayName || p.id);
+  const last = ready.length ? null : autoPick(providers);
+  return last ? [last.provider] : ready;
+}
+
+/** The line above step 6's list: which AI programs are ready, or what to do next. `state`: the providers model's. */
+export function aiSummaryHTML(state) {
+  const ready = connectedNames(state.providers);
+  if (ready.length) return `<b>${esc(ready.join(", "))}</b> ${ready.length === 1 ? "is" : "are"} connected and ready. That is all this step needs: press Next.`;
+  if (!shownProviders(state).length) return "No AI program was found on this computer. Install one of the three named above and connect it to your plan, then press Check again.";
+  const offers = setupOffers(state);
+  if (offers.running) return "None is ready yet. The line of the one you started says what happens now, and changes by itself.";
+  if (offers.any) return "None is ready yet. Press the button beside the one your plan is with, and do what its line says until it says Ready.";
+  return "None is ready yet. Each one below says what it needs; press Check again once it is done.";
+}
+
 // ---------- each step's page ----------
 const BODY = {
   welcome: () => `<p>Job Hound finds job openings that fit you, scores each one on what matters to you, and helps you apply.</p>
     <p>Your data is kept on this computer; what your AI reads is sent to the AI service you connect. The searching and scoring run on your own AI subscription, the one you already pay for.</p>
     <p>It takes about five minutes. Each step is saved when you leave it, and “Finish later” keeps your place.</p>
     <div class="wtfile"><p><b>Have a setup file?</b> Load it to bring your factors, housing and employers from another computer.</p>
-      <div class="agrow"><button class="btn" type="button" id="wt-load">↑ Load a setup file</button>
+      <div class="agrow"><button class="btn" type="button" id="wt-load">Load a setup file</button>
         <input type="file" id="wt-file" accept=".json,application/json" aria-label="Setup file to load" hidden>
-        <span class="hint" id="wt-filemsg" role="status"></span></div></div>`,
+        <span class="hint" id="wt-filemsg" role="status"></span></div></div>${wt.connect ? `
+    <p class="wtconnect"><a href="${CONNECT_PATH}" id="wt-connect">I already use Job Hound on another computer</a> <span class="hint">(this computer can then show the same list)</span></p>` : ""}`,
 
   work: () => {
     const p = wt.profile;
@@ -237,22 +268,22 @@ const BODY = {
     return `<p class="hint">Every role gets a 1–10 score on each factor that is on. Switch off what doesn't matter to you, and add your own.</p>
       <div id="wt-factors"></div>
       <fieldset class="wtweigh"><legend>How to weigh them</legend>${choices}</fieldset>
-      <p class="hint">You can fine-tune each weight in ⚖ Priorities at any time.</p>`;
+      <p class="hint">You can fine-tune each weight in Priorities at any time.</p>`;
   },
 
   employers: () => `<p>Starter packs add employers' job boards to every search. All are off until you pick them.</p>
     <div id="wt-packs">${packsHTML(wt.catalog.packs, wt.packs, { prefix: "wt" })}</div>`,
 
-  ai: () => `<p>Job Hound does its searching and scoring with an AI program on this computer that runs on your own plan: Claude Code, OpenAI's Codex or Google's Gemini. Install one, open it once and connect it to your plan; then it shows as ready here. You can do this now or later.</p>
+  ai: () => `<p>Job Hound does its searching and scoring with an AI program on this computer that runs on your own plan: Claude Code for a Claude plan, OpenAI's Codex for a ChatGPT plan, Google's Antigravity for a Google AI plan. One is enough: pick the one your plan is with, and its line below says what it still needs. You can do this now or later.</p>
     <div id="wt-aisum" class="agnote" role="status"></div>
     <div id="wt-ai"><span class="pvmsg">Looking for AI programs on this computer…</span></div>
     <div class="agrow"><button class="btn tiny" type="button" id="wt-aicheck">Check again</button>
-      <button class="btn" type="button" id="wt-aipanel">Open AI providers &amp; models</button></div>
+      <button class="btn tiny" type="button" id="wt-aipanel">Open AI providers &amp; models</button></div>
     <p class="hint">Not needed to carry on: searches wait until one is connected.</p>`,
 
   resume: () => `<p>Your agent reads your resume or CV to judge how well each role fits you, and tailors a copy for each application. A <b>.docx</b> is best: tailoring edits it in place, so the layout survives.</p>
-    <p>Add one now, or later in ⚙ Agent.</p>
-    <div class="agrow"><button class="btn" type="button" id="wt-docbtn">＋ Upload a resume or CV</button>
+    <p>Add one now, or later in Agent.</p>
+    <div class="agrow"><button class="btn" type="button" id="wt-docbtn">Upload a resume or CV</button>
       <input type="file" id="wt-doc" accept=".pdf,.doc,.docx" aria-label="Resume or CV to upload" hidden>
       <span class="hint" id="wt-docmsg" role="status"></span></div>
     <div class="hint" id="wt-docs"></div>`,
@@ -265,7 +296,7 @@ const BODY = {
     const weigh = (WEIGH.find(([id]) => id === wt.weigh) || WEIGH[0])[1];
     const packs = wt.catalog.packs.filter(x => s.packs.includes(x.id)).map(x => x.label);
     const rows = [
-      ["Looking for", joinList(p.target_titles) || "No job titles yet: add them in 👤 Profile"],
+      ["Looking for", joinList(p.target_titles) || "No job titles yet: add them in Profile"],
       ["Pay", payText(p.target_total_comp_usd) || "Not given"],
       ["Where", where || "Not given"],
       ["Living in", p.based_in || "Not given"],
@@ -292,12 +323,13 @@ function frameHTML() {
     <div class="modalactions wtactions">
       <button class="btn ghost" type="button" id="wt-later">Finish later</button>
       <span class="spacer"></span>
-      ${i > 0 ? `<button class="btn" type="button" id="wt-back">← Back</button>` : ""}
-      <button class="btn primary" type="button" id="wt-next">${wt.step === "done" ? "Finish" : i === 0 ? "Start" : "Next →"}</button>
+      ${i > 0 ? `<button class="btn" type="button" id="wt-back">Back</button>` : ""}
+      <button class="btn primary" type="button" id="wt-next">${wt.step === "done" ? "Finish" : i === 0 ? "Start" : "Next"}</button>
     </div></div>`;
 }
 
 function draw() {
+  stopAI();
   // Its own next step is not "another dialog": forget the hook before drawing it.
   onModalReplaced(null);
   modal(frameHTML(), { wide: true });
@@ -475,6 +507,7 @@ function onReplaced() {
 // The walk-through lost its dialog to another one: forget it (the other
 // dialog stays open) and show the bar.
 function leftBehind(mine) {
+  stopAI();
   if (wt === mine) wt = null;
   drawBar();
 }
@@ -488,6 +521,7 @@ function openPriorities() {
 }
 
 function closeWalk() {
+  stopAI();
   wt = null;
   closeModal();
   drawBar();
@@ -539,40 +573,53 @@ function wireWelcome() {
   });
 }
 
+// Step 6 keeps its list up to date while it is open, as ⚙ Agent does
+// (keepFresh): what a program's button started, here or in another window,
+// shows by itself as it moves on. stopAI() takes the listeners away when the
+// step is left, whichever way.
+let stopAI = () => {};
+
 function wireAI() {
   const model = createProvidersModel();
   wt.ai = model;
   const mine = wt;
+  const list = $("wt-ai");
+  const alive = () => wt === mine && wt.step === "ai" && $("wt-ai") === list;
+  let said = "";
   const drawAI = () => {
-    if (wt !== mine || wt.step !== "ai") return;
-    const list = $("wt-ai");
-    // The program locations belong in ⚙ Agent; here only what is found and its switch.
-    // In plain words: "connect", with any command behind "Show the command".
-    if (list) list.innerHTML = providerListHTML({ ...model.state, onComputer: false, plain: true });
+    if (!alive()) return;
+    // The program locations belong in ⚙ Agent; here only what is found, its
+    // switch and its button. In plain words: "connect", with any command
+    // behind "Show the command".
+    holdFocus(list, document, () => { list.innerHTML = providerListHTML({ ...model.state, locations: false, plain: true }); });
     const sum = $("wt-aisum");
-    if (!sum || !model.state.loaded) return;
-    const ready = model.state.providers.filter(usable).map(p => p.displayName || p.id);
-    wt.aiReady = ready.join(", ");
-    sum.innerHTML = ready.length
-      ? `✓ <b>${esc(ready.join(", "))}</b> ${ready.length === 1 ? "is" : "are"} connected and ready.`
-      : model.state.providers.length
-        ? "None is ready yet. Each one below says what it needs; press Check again once it is done."
-        : "No AI program was found on this computer. Install one of them, connect it to your plan, then press Check again.";
+    if (!sum) return;
+    // Nothing could be read yet: the list says why.
+    if (!model.state.loaded) { sum.textContent = ""; return; }
+    wt.aiReady = connectedNames(model.state.providers).join(", ");
+    // Written only when it says something else: it is read out each time.
+    const now = aiSummaryHTML(model.state);
+    if (now !== said) sum.innerHTML = said = now;
   };
-  model.load().then(drawAI, drawAI);
-  click("wt-aicheck", () => { say("wt-aisum", "Checking…"); model.load({ refresh: true }).then(drawAI, drawAI); });
-  $("wt-ai").addEventListener("change", async e => {
+  const fresh = keepFresh({ model, draw: drawAI, alive });
+  const { look } = fresh;
+  look();
+  stopAI = () => { fresh.stop(); stopAI = () => {}; };
+  wireSetup(list, { model, draw: drawAI, look });
+  const checked = () => { drawAI(); fresh.checked(); };
+  click("wt-aicheck", () => { said = ""; say("wt-aisum", "Checking…"); model.load({ refresh: true }).then(checked, checked); });
+  list.addEventListener("change", async e => {
     const t = e.target;
     if (!t || !t.dataset || t.dataset.pv !== "toggle" || !t.dataset.id) return;
     const pending = model.setEnabled(t.dataset.id, !!t.checked);
     drawAI();
     await pending;
     drawAI();
-    if (t.checked) model.load().then(drawAI, drawAI);
+    if (t.checked) look();
   });
   click("wt-aipanel", async () => {
     if (!(await leave("later"))) return;
-    try { (await import("./agent.js")).openAgentPanel({ section: "providers" }); } catch (err) { alertModal("Couldn't open ⚙ Agent", errorText(err)); }
+    try { (await import("./agent.js")).openAgentPanel({ section: "providers" }); } catch (err) { alertModal("Couldn't open Agent", errorText(err)); }
   });
 }
 
@@ -597,7 +644,7 @@ function wireResume() {
     try {
       const { uploadDocument } = await import("./agent.js");
       const marked = await uploadDocument(f);
-      say("wt-docmsg", `✓ Uploaded ${f.name}${marked ? `, marked as your ${marked === "cv" ? "CV" : "resume"}` : ""}.`);
+      say("wt-docmsg", `Uploaded ${f.name}${marked ? `, marked as your ${marked === "cv" ? "CV" : "resume"}` : ""}.`);
       listDocs();
     } catch (err) {
       say("wt-docmsg", "");
@@ -658,7 +705,9 @@ export async function startWalkthrough({ step = "", again = false } = {}) {
     appliedWeigh: weigh === "keep" || had ? weigh : "",
     // The weights it opened with, for "Keep the weights I have".
     hadWeights: had, snapshot: had ? structuredClone(state.weights) : null,
-    packs: [...s.packs], ai: null, busy: false, replaced: false
+    packs: [...s.packs], ai: null, busy: false, replaced: false,
+    // Reached only on the computer Job Hound runs on (checked above).
+    connect: canConnect()
   };
   if (!seen) seen = { computer: true, profile, hasData: false };
   listen();

@@ -29,6 +29,7 @@ import {
 
 const PROVIDER = "claude";
 const SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
+const API_KEY_VARS = Object.freeze(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
 
 /** Default time limit for one structured() call (10 minutes), as the other drivers use. */
 const STRUCTURED_TIMEOUT_MS = 600000;
@@ -315,7 +316,7 @@ export async function readClaudeVersion(file) {
     try {
       execFile(cmd, args, {
         timeout: VERSION_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024,
-        env: cleanEnv(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+        env: cleanEnv(API_KEY_VARS)
       }, (err, stdout) => resolve(err ? "" : parseClaudeVersion(stdout)));
     } catch {
       resolve("");
@@ -347,14 +348,14 @@ function loginHintFor(executable, platform = process.platform) {
   return `Sign in with your Claude.ai account: run "${executable}" auth login in a terminal.`;
 }
 
-// What a host can run for the user to sign in: Claude Code's own command, with
-// the config folder sessions use (a host that gives Claude its own
-// CLAUDE_CONFIG_DIR must sign in there, not in the user's default one).
-function loginCommandFor(executable, extraEnv) {
+// What a host can run for the user to sign in, or to update: Claude Code's own
+// command, with the config folder sessions use (a host that gives Claude its
+// own CLAUDE_CONFIG_DIR must sign in there, not in the user's default one).
+function loginCommandFor(executable, extraEnv, args = ["auth", "login"]) {
   if (!executable) return null;
   const key = Object.keys(extraEnv || {}).find(k => k.toUpperCase() === "CLAUDE_CONFIG_DIR");
   const dir = key ? String(extraEnv[key] ?? "") : "";
-  return { command: executable, args: ["auth", "login"], ...(dir ? { env: { CLAUDE_CONFIG_DIR: dir } } : {}) };
+  return { command: executable, args, ...(dir ? { env: { CLAUDE_CONFIG_DIR: dir } } : {}) };
 }
 
 // ─── MCP servers ─────────────────────────────────────────────────────────────
@@ -744,7 +745,7 @@ function linkAbort(signal, timeoutMs) {
  * }} opts
  */
 export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, executablePath = "", loginHint = LOGIN_HINT }) {
-  const env = cleanEnv(keepApiKeys ? [] : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"], extraEnv);
+  const env = cleanEnv(keepApiKeys ? [] : API_KEY_VARS, extraEnv);
 
   // What every session shares: isolation, the environment, the program.
   const isolation = () => ({
@@ -853,7 +854,9 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
     permissionPolicy,
     permissionHandler = null,
     allowBuiltinTools = [],
-    maxTurns = 12,
+    // Every search and every page read is a turn, so research needs far more
+    // of them than a plain question. The time limit still ends a runaway.
+    maxTurns = webSearch ? 40 : 12,
     cwd,
     timeoutMs = STRUCTURED_TIMEOUT_MS,
     signal,
@@ -1036,6 +1039,14 @@ export const ClaudeDriver = {
   description: "Uses your Claude Pro/Max subscription via the Claude Agent SDK.",
   installHint: claudeInstallHint(),
   loginHint: LOGIN_HINT,
+  installer: Object.freeze({
+    win32: Object.freeze({ url: "https://claude.ai/install.ps1", from: "claude.ai" })
+  }),
+  pathVariable: "CLAUDE_BINARY",
+  apiKeyVars: API_KEY_VARS,
+  // `claude auth login` opens the browser and also reads a code the page shows
+  // when the browser cannot find its way back.
+  signInTakesCode: true,
 
   /**
    * Find the Claude Code program: see locateClaudeExecutable().
@@ -1073,7 +1084,8 @@ export const ClaudeDriver = {
     };
     if (!sdk) {
       return {
-        ...base, installed: false, binaryPath: "", binarySource: "none", loginHint: this.loginHint, loginCommand: null,
+        ...base, installed: false, binaryPath: "", binarySource: "none", loginHint: this.loginHint, loginCommand: null, updateCommand: null,
+        canInstall: false, // Claude Code is not what is missing
         error: `Job Hound's copy of the Claude Agent SDK (${SDK_PACKAGE}) is missing, so Claude cannot be used. Reinstall Job Hound.`
       };
     }
@@ -1096,6 +1108,7 @@ export const ClaudeDriver = {
       ...(v.tooOld ? { installHint: updateHint() } : {}),
       loginHint: loginHintFor(signIn),
       loginCommand: loginCommandFor(signIn, config.env),
+      updateCommand: v.tooOld ? loginCommandFor(signIn, config.env, ["update"]) : null,
       error: unusable ? exe.error : v.error
     };
   },

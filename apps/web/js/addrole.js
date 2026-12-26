@@ -25,7 +25,9 @@ import { toast } from "./applyui.js";
 import { esc, on, emit, httpUrl } from "./util.js";
 
 const $ = id => document.getElementById(id);
-export const PENDING_FIT = "🔎 Your agent is filling this in from the posting…";
+export const PENDING_FIT = "Your agent is filling this in from the posting…";
+// endsWith: roles saved before 2026-12 have the same text behind an emoji.
+const isPending = fit => String(fit || "").endsWith(PENDING_FIT);
 const FIELDS = ["company", "role", "loc", "salary"];
 
 // ---------- free details straight from the link ----------
@@ -69,7 +71,7 @@ export async function peek(url) {
 // ---------- the dialog ----------
 export async function openAddRole() {
   modal(`<h2>Add a role</h2>
-    <p>Paste the posting's link. Your agent reads it and fills in the company, title, location, posted pay, skills and how well it fits you.</p>
+    <p>Your agent fills in the rest from the posting.</p>
     <label class="noteslabel" for="a-link">Job posting link</label>
     <input class="edit" id="a-link" type="url" placeholder="https://…" autocomplete="off">
     <p class="hint" id="a-status"><span class="spin"></span> Checking your agent…</p>
@@ -84,7 +86,7 @@ export async function openAddRole() {
     </details>
     <div class="modalactions">
       <button class="btn ghost" data-action="close-modal">Cancel</button>
-      <button class="btn primary" id="a-add">Add</button>
+      <button class="btn primary" id="a-add">Add role</button>
     </div>`);
   $("a-link").focus();
   $("a-link").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
@@ -95,11 +97,11 @@ export async function openAddRole() {
 
 /** The line under the link box: whether the agent can read the posting now. */
 export function statusLine(av, ready) {
-  if (ready) return "● Your agent is ready — the details appear in about a minute.";
-  if (av?.reason === "unpaired") return `○ ${unavailableSentence("unpaired")} The role is added now; your agent fills in the details once this phone is paired.`;
-  if (av?.reason === "locked") return `○ ${unavailableSentence("locked")} The role is added now; your agent fills in the details once Job Hound is open again.`;
-  if (av?.ok) return "○ This version of Job Hound can't read postings. The role is added now; fill in the details yourself.";
-  return `○ Can't reach Job Hound on your computer. The role is added now and filled in as soon as Job Hound is running there again.`;
+  if (ready) return "Your agent will fill in the details in about a minute.";
+  if (av?.reason === "unpaired") return `${unavailableSentence("unpaired")} The role is added now; your agent fills in the details once this device is paired.`;
+  if (av?.reason === "locked") return `${unavailableSentence("locked")} The role is added now; your agent fills in the details once Job Hound is open again.`;
+  if (av?.ok) return "This version of Job Hound can't read postings. The role is added now; fill in the details yourself.";
+  return `Can't reach Job Hound on your computer. The role is added now and filled in as soon as Job Hound is running there again.`;
 }
 
 async function add() {
@@ -112,7 +114,7 @@ async function add() {
   const dup = link ? findByUrl(link) : null;
   if (dup) {
     alertModal("Already tracked", `That posting is already in your tracker as “${dup.role} — ${dup.company}”` +
-      (dup.listing === "deprecated" ? " (in Archived & closed)." : ".") + " Nothing was added.");
+      (dup.listing === "deprecated" ? " (in Archived)." : ".") + " Nothing was added.");
     return;
   }
   const btn = $("a-add");
@@ -260,7 +262,7 @@ export function finish(r, t) {
   // "posted" only when the agent read it off the employer's own page; a job
   // board's copy comes back as an estimate (marked "(est.)").
   if (!mine.has("salary") && x.salary && placeholder(j.salary)) Object.assign(patch, { salary: x.salary, salaryQuote: x.salaryQuote, salarySource: x.salarySource === "posted" ? "posted" : "estimate" });
-  if (j.fit === PENDING_FIT || !j.fit) patch.fit = x.fit || "";
+  if (isPending(j.fit) || !j.fit) patch.fit = x.fit || "";
   if (!j.level) patch.level = x.level || "";
   if (!j.tech.length) patch.tech = x.tech || [];
   if (!j.deadline && x.deadline) patch.deadline = x.deadline;
@@ -273,13 +275,13 @@ export function finish(r, t) {
   putLookup(r.jobId, { stage: "done", error: "", closed: !!res.closed, doneTaskId: t.id });
   emit("review-changed");   // app.js repaints everything
   const k = getJob(r.jobId);
-  toast(`✓ <b>${esc(k.role)}</b> at ${esc(k.company)} — filled in, fit ${esc(String(x.scores?.rolefit ?? "?"))}/10.${res.closed ? " <b>The posting says it's closed.</b>" : ""}`, 8000);
+  toast(`<b>${esc(k.role)}</b> at ${esc(k.company)} — filled in, fit ${esc(String(x.scores?.rolefit ?? "?"))}/10.${res.closed ? " <b>The posting says it's closed.</b>" : ""}`, 8000);
 }
 
 function fail(jobId, msg) {
   putLookup(jobId, { stage: "failed", error: msg });
   const j = getJob(jobId);
-  if (j && j.fit === PENDING_FIT) updateJob(jobId, { fit: `Your agent couldn't read this posting (${msg}). You can fill in the details in its card.` });
+  if (j && isPending(j.fit)) updateJob(jobId, { fit: `Your agent couldn't read this posting (${msg}). You can fill in the details in its card.` });
   emit("review-changed");
 }
 

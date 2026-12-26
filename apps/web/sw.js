@@ -20,7 +20,7 @@
 // SHELL must list every file the app loads, and every one must exist: one
 // missing file fails the whole install (cache.addAll is all-or-nothing).
 // apps/web-test/shell-sw.test.mjs checks both.
-const VERSION = "28";
+const VERSION = "38";
 const CACHE = `jobdash-v${VERSION}`;
 const SHELL = [
   "./", "index.html", "manifest.webmanifest",
@@ -29,7 +29,10 @@ const SHELL = [
   "js/render.js", "js/modals.js", "js/events.js", "js/util.js", "js/onboarding.js", "js/review.js",
   "js/profile.js", "js/kv.js", "js/sync.js", "js/local-client.js", "js/api.js",
   "js/agent.js", "js/providers.js", "js/phone.js", "js/addrole.js", "js/bridge.js",
-  "js/apply.js", "js/applyui.js", "js/engage.js", "js/cleanup.js", "js/setup-store.js", "js/setup.js",
+  "js/apply.js", "js/applyui.js", "js/engage.js", "js/cleanup.js", "js/setup-store.js", "js/setup.js", "js/update.js",
+  "js/people.js", "js/peopleui.js", "js/wayin.js", "js/signals.js",
+  "js/map.js", "js/places.js", "js/us-map.js", "js/us-detail.js", "js/us-places.js",
+  "js/careers.js", "js/careermap.js", "js/us-careers.js", "js/us-career-pay.js", "js/us-career-regions.js", "js/us-career-titles.js", "js/us-prices.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-512-maskable.png"
 ];
 

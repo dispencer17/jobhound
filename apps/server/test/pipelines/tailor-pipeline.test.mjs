@@ -751,7 +751,7 @@ describe("the documents it works from", () => {
     const llm = fakeLlm({ tailor: [analysis(8)] });
     const task = await finished(start({ llm, uploads: {} }));
     assert.equal(task.state, "failed");
-    assert.equal(task.error, "No resume was sent. Upload one in ⚙ Agent → Resume & CV and mark it as your resume.");
+    assert.equal(task.error, "No resume was sent. Upload one in Agent → Documents and mark it as your resume.");
     assert.equal(llm.calls.length, 0);
   });
 
@@ -759,7 +759,7 @@ describe("the documents it works from", () => {
     const llm = fakeLlm({ tailor: [analysis(8)] });
     const task = await finished(start({ llm, uploads: { "Alex Resume.pdf": Buffer.from("%PDF-1.7 not a zip") } }));
     assert.equal(task.state, "failed");
-    assert.equal(task.error, "\"Alex Resume.pdf\" isn't a Word (.docx) file. Tailoring edits your resume in place to keep its layout, so it needs the .docx — upload that version in ⚙ Agent → Resume & CV.");
+    assert.equal(task.error, "\"Alex Resume.pdf\" isn't a Word (.docx) file. Tailoring edits your resume in place to keep its layout, so it needs the .docx — upload that version in Agent → Documents.");
     assert.equal(llm.calls.length, 0);
   });
 
@@ -774,7 +774,7 @@ describe("the documents it works from", () => {
       const llm = fakeLlm({ tailor: [analysis(8)] });
       const task = await finished(start({ llm, uploads: { "Alex Resume.docx": bytes } }));
       assert.equal(task.state, "failed");
-      assert.equal(task.error, "\"Alex Resume.docx\" couldn't be opened as a Word document. It may be damaged: open it in Word, save it again and upload that copy in ⚙ Agent → Resume & CV.");
+      assert.equal(task.error, "\"Alex Resume.docx\" couldn't be opened as a Word document. It may be damaged: open it in Word, save it again and upload that copy in Agent → Documents.");
       assert.doesNotMatch(task.error, /ZIP|central directory|RangeError|offset/i);
       assert.equal(llm.calls.length, 0);
       env.close();
@@ -790,7 +790,7 @@ describe("the documents it works from", () => {
     const llm = fakeLlm({ tailor: [analysis(8)] });
     const task = await finished(start({ llm, uploads: { "Alex Resume.docx": locked } }));
     assert.equal(task.state, "failed");
-    assert.equal(task.error, "\"Alex Resume.docx\" is password-protected, so Job Hound can't open it. Save a copy without the password and upload that in ⚙ Agent → Resume & CV.");
+    assert.equal(task.error, "\"Alex Resume.docx\" is password-protected, so Job Hound can't open it. Save a copy without the password and upload that in Agent → Documents.");
     assert.equal(llm.calls.length, 0);
   });
 

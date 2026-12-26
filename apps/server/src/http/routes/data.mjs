@@ -32,8 +32,12 @@ const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const rowFor = (row, who) => (who?.trusted ? row : settingRowForPhone(row));
 
 // The live feed's view for a phone: the same trimming, applied to each
-// setting event; everything else goes out as published.
-const phoneFeedView = (type, data) => (type === "setting" ? settingRowForPhone(data) : data);
+// setting event, and no word of an install or sign-in under way on the
+// computer (undefined: left out); everything else goes out as published.
+function phoneFeedView(type, data) {
+  if (type === "setting") return settingRowForPhone(data);
+  return type === "providers" && data?.changed === "setup" ? undefined : data;
+}
 
 // Settings with a route of their own. Each has an effect beyond the row — a
 // provider's program path is something this computer will RUN, the remote

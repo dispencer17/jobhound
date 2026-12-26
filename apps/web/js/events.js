@@ -1,5 +1,5 @@
 import { state, ui, getJob, updateJob, setWeight, setWeights, setJobScore, addJob, removeJob, restoreOriginals, exportBlob, applyImport, saveUI, clearDeprecated, activeJobs, findByUrl, listPresets, savePreset, deletePreset, MAX_PRESETS, archiveJob, restoreJob } from "./state.js";
-import { renderAll, renderKPIs, renderCards, refreshFilters, renderWeights, renderPresets, renderFooter, renderDeprecated, compareHTML, shownIds, refreshForSetup, renderMethodology, renderVersion } from "./render.js";
+import { renderAll, renderKPIs, renderCards, refreshFilters, renderWeights, renderPresets, renderFooter, renderDeprecated, compareHTML, shownIds, refreshForSetup, renderVersion, renderBody } from "./render.js";
 import { modal, closeModal, confirmModal, alertModal, importModal, researchPromptModal, helpModal, savePresetModal } from "./modals.js";
 import { openAgentPanel } from "./agent.js";
 import { initReview, flagFieldModal, renderReview } from "./review.js";
@@ -7,17 +7,17 @@ import { openProfileModal, getProfile } from "./profile.js";
 import { openCleanup } from "./cleanup.js";
 import { trackOpen, trackClose, trackClick, trackTouch, trackSearch, watchImpressions } from "./engage.js";
 import { openAddRole } from "./addrole.js";
+import { toast } from "./applyui.js";
 import { PRESETS } from "./glossary.js";
 import { activeFactors } from "./setup-store.js";
 import { importSetup } from "./setup.js";
+import { deleteAllPeople } from "./peopleui.js";
 import { serverHealth } from "./api.js";
-import { todayISO, httpUrl, on } from "./util.js";
+import { todayISO, httpUrl, on, leave } from "./util.js";
 
 const $ = id => document.getElementById(id);
 
 // ---------- helpers ----------
-// Works in the card view (.card[data-id]) and the table view (tr[data-id]) alike,
-// so one delegated handler set can serve both.
 function cardId(el) { return el.closest("[data-id]")?.dataset.id; }
 
 const fieldTimers = new Map();
@@ -58,7 +58,7 @@ function setPriority(id, n) {
 function setAllOpen(open) {
   activeJobs().forEach(j => { ui.open[j.id] = open; });
   saveUI();
-  renderCards(); // the table expands inline now — no need to bounce to card view
+  renderCards();
   syncExpandLabel();
 }
 
@@ -66,7 +66,7 @@ function setAllOpen(open) {
 function allOpen() { const jobs = activeJobs(); return jobs.length > 0 && jobs.every(j => ui.open[j.id]); }
 function syncExpandLabel() {
   const b = $("expandToggle");
-  if (b) b.textContent = allOpen() ? "⤡ Collapse all" : "⤢ Expand all";
+  if (b) b.textContent = allOpen() ? "Collapse all" : "Expand all";
 }
 
 function toggleCard(id) {
@@ -75,18 +75,27 @@ function toggleCard(id) {
   else trackClose(id);              // …and how long it stayed open
   saveUI();
   syncExpandLabel();
-  // In the table view the detail row has to be created/removed, so re-render.
-  if (ui.view === "table") { renderCards(); return; }
   const c = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
   if (c) {
     c.classList.toggle("open", !!ui.open[id]);
-    c.querySelector(".chead")?.setAttribute("aria-expanded", String(!!ui.open[id]));
+    c.querySelector(".rolebtn")?.setAttribute("aria-expanded", String(!!ui.open[id]));
+    renderBody(id);
   }
 }
 
 function toggleCompare(id, checked) {
   ui.compare = checked ? [...new Set([...ui.compare, id])] : ui.compare.filter(x => x !== id);
   saveUI();
+  renderCards();
+}
+
+// The button offers the view it would switch to.
+function syncViewButtons() {
+  if ($("mapToggle")) $("mapToggle").textContent = ui.view === "map" ? "Show list" : "Show map";
+}
+function showView(view) {
+  ui.view = view; saveUI();
+  syncViewButtons();
   renderCards();
 }
 
@@ -102,8 +111,6 @@ export function initEvents() {
     searchTimer = setTimeout(() => trackSearch($("search").value, shownIds()), 1500);
   });
   watchImpressions($("cards"));
-  watchImpressions($("tableWrap"));
-  $("fCompany").addEventListener("change", renderCards);
   $("fStatus").addEventListener("change", renderCards);
   $("sort").addEventListener("change", renderCards);
   $("wbtn").addEventListener("click", () => {
@@ -114,6 +121,7 @@ export function initEvents() {
   $("addbtn").addEventListener("click", openAddRole);
   $("agentbtn").addEventListener("click", openAgentPanel);
   $("profilebtn")?.addEventListener("click", openProfileModal);
+  $("moremenu").addEventListener("click", e => { const f = e.target.closest("[data-for]"); if (f) $(f.dataset.for).click(); });
   $("cleanupbtn").addEventListener("click", openCleanup);
   initReview();
   $("promptbtn").addEventListener("click", async () => researchPromptModal(await getProfile()));
@@ -123,13 +131,6 @@ export function initEvents() {
   const more = $("moremenu");
   more.addEventListener("click", e => { if (e.target.closest(".menuitem")) more.open = false; });
   document.addEventListener("click", e => { if (more.open && !more.contains(e.target)) more.open = false; });
-
-  // KPI tile → the inbox, opened.
-  $("kpis").addEventListener("click", e => {
-    if (!e.target.closest('[data-action="goto-inbox"]')) return;
-    ui.inboxOpen = true; saveUI(); renderReview();
-    $("reviewwrap").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
 
   // Following a posting link out to the employer = a strong interest signal.
   document.addEventListener("click", e => {
@@ -141,22 +142,39 @@ export function initEvents() {
   // view / sort / expand / edit-scores toolbar
   $("sortDir").addEventListener("click", () => {
     ui.sortDir = ui.sortDir === "asc" ? "desc" : "asc"; saveUI();
-    $("sortDir").textContent = ui.sortDir === "asc" ? "▲" : "▼";
+    $("sortDir").textContent = ui.sortDir === "asc" ? "↑" : "↓";
     renderCards();
   });
-  $("viewToggle").addEventListener("click", () => {
-    ui.view = ui.view === "table" ? "cards" : "table"; saveUI();
-    $("viewToggle").textContent = ui.view === "table" ? "▤ Card view" : "▦ Table view";
-    renderCards();
+  $("mapToggle")?.addEventListener("click", () => showView(ui.view === "map" ? "cards" : "map"));
+  // The map: a place (or Remote, or No U.S. city given) lists its roles beside
+  // the map; one of those, or its dot, opens that role's own row below it.
+  const pickOnMap = e => {
+    const role = e.target.closest("[data-maprole]"), spot = e.target.closest("[data-spot]");
+    if (role) {
+      ui.mapRole = role.dataset.maprole;
+      if (spot) ui.mapPick = spot.dataset.spot;
+      if (ui.open[ui.mapRole]) saveUI(); else toggleCard(ui.mapRole);
+      renderCards();
+      // From a dot the user is still looking around the map: the page stays put.
+      if (!spot) $("cards").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else if (spot) {
+      ui.mapPick = spot.getAttribute("aria-pressed") === "true" ? "" : spot.dataset.spot;
+      ui.mapRole = ""; saveUI(); renderCards();
+    }
+  };
+  // Asked for from another window (signals.js).
+  on("show-map", () => { ui.mapPick = ""; showView("map"); $("mapWrap").scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+  on("show-role", e => {
+    ui.open[e.detail] = true;
+    if (ui.view === "map") { ui.mapPick = ""; ui.mapRole = e.detail; }
+    saveUI(); renderAll();
+    document.querySelector(`.card[data-id="${CSS.escape(e.detail)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("mapWrap")?.addEventListener("click", pickOnMap);
+  $("mapWrap")?.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest("g[data-spot]")) { e.preventDefault(); pickOnMap(e); }
   });
   $("expandToggle").addEventListener("click", () => { setAllOpen(!allOpen()); });
-  $("editScores").addEventListener("click", () => {
-    ui.editScores = !ui.editScores; saveUI();
-    $("editScores").classList.toggle("on", ui.editScores);
-    $("editScores").setAttribute("aria-pressed", String(ui.editScores));
-    renderCards();
-  });
-
   // priority presets — built-in, saved, save-as, delete
   $("wpanel").addEventListener("click", e => {
     const p = e.target.closest("[data-preset]");
@@ -182,7 +200,7 @@ export function initEvents() {
       case "preset-del": {
         const pr = listPresets().find(x => x.id === pid);
         if (!pr) return;
-        confirmModal(`Delete preset “${pr.name}”?`, "Your current sliders stay as they are. Only the saved preset goes away.", "Delete")
+        confirmModal(`Delete preset “${pr.name}”?`, "The sliders stay as they are.", "Delete")
           .then(ok => { if (ok) { deletePreset(pid); renderPresets(); } });
         break;
       }
@@ -193,7 +211,7 @@ export function initEvents() {
           if (!name) { document.getElementById("presetName").focus(); return; }
           const existing = listPresets().find(x => x.name.toLowerCase() === name.toLowerCase());
           if (!existing && listPresets().length >= MAX_PRESETS) {
-            document.getElementById("presetErr").textContent = `You can keep up to ${MAX_PRESETS} presets — delete one first.`;
+            document.getElementById("presetErr").textContent = `You can keep up to ${MAX_PRESETS} presets. Delete one first.`;
             return;
           }
           const saved = savePreset(name);
@@ -208,7 +226,7 @@ export function initEvents() {
   });
 
   // count-bar tag chips (untag / clear)
-  document.querySelector(".countbar").addEventListener("click", e => {
+  $("countText").addEventListener("click", e => {
     const el = e.target.closest("[data-action]");
     if (!el) return;
     if (el.dataset.action === "untag") ui.tags = (ui.tags || []).filter(t => t !== el.dataset.tag);
@@ -217,25 +235,35 @@ export function initEvents() {
   });
 
   // click a table column header to sort by it (toggles direction on the same column)
-  $("jobTable").addEventListener("click", e => {
-    const th = e.target.closest("th[data-sort]");
-    if (!th) return;
-    const key = th.dataset.sort;
-    const sortEl = $("sort");
-    if (sortEl.value === key) ui.sortDir = ui.sortDir === "asc" ? "desc" : "asc";
-    else { sortEl.value = key; ui.sortDir = "desc"; }
-    saveUI();
-    $("sortDir").textContent = ui.sortDir === "asc" ? "▲" : "▼";
-    renderCards();
+  $("cards").addEventListener("click", e => {
+    const h = e.target.closest(".lhead [data-sort]");
+    if (h) {
+      const key = h.dataset.sort, sortEl = $("sort");
+      if (sortEl.value === key) ui.sortDir = ui.sortDir === "asc" ? "desc" : "asc";
+      else { sortEl.value = key; ui.sortDir = ["role", "location", "company"].includes(key) ? "asc" : "desc"; }
+      saveUI();
+      $("sortDir").textContent = ui.sortDir === "asc" ? "↑" : "↓";
+      renderCards();
+      document.querySelector(`.lhead [data-sort="${key}"]`)?.focus();
+    }
+    const mode = e.target.closest('[data-action="editscores"], [data-action="radars"]');
+    if (mode) {
+      const id = cardId(mode), act = mode.dataset.action, key = act === "radars" ? "radars" : "editScores";
+      ui[key] = !ui[key]; saveUI(); renderCards();
+      document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-action="${act}"]`)?.focus({ preventScroll: true });
+    }
+    if (e.target.closest('[data-action="clearfilters"]')) { $("search").value = ""; $("fStatus").value = ""; ui.tags = []; saveUI(); renderCards(); }
   });
 
   $("importbtn").addEventListener("click", () => { importModal(); wireImportModal(); });
   $("exportbtn").addEventListener("click", doExport);
   $("resetbtn").addEventListener("click", async () => {
-    const ok = await confirmModal("Start fresh?",
-      "This removes ALL roles from Job Hound, on your computer and on any phone you've paired, and resets your priorities to defaults. It can't be undone — use ↓ Export first if you might want this data back.", "Remove everything");
+    const ok = await confirmModal("Delete all roles?",
+      "This deletes every role on your computer and on any device you've paired, and resets your priorities. People you saved stay. It can't be undone. Export your data first if you might want it back.", "Delete all roles");
     if (ok) { restoreOriginals(); renderWeights(); renderAll(); }
   });
+
+  $("nopeoplebtn")?.addEventListener("click", deleteAllPeople);
 
   // weights sliders (panel is re-rendered rarely; delegate on the grid)
   $("wgrid").addEventListener("input", e => {
@@ -250,11 +278,8 @@ export function initEvents() {
   // compare bar
   $("comparebtn").addEventListener("click", () => modal(compareHTML()));
 
-  // One delegated listener set, applied to BOTH the card list and the table.
-  // The table's inline detail row renders the same markup as a card body, so
-  // every control (status, stars, notes, score edits, deprecate, delete) behaves
-  // identically in either view.
-  ["cards", "tableWrap"].forEach(containerId => wireJobContainer($(containerId)));
+  // One delegated listener set for the whole list.
+  wireJobContainer($("cards"));
 
   // deprecated section — restore / clear / clear-all / toggle
   $("deprecatedwrap").addEventListener("click", e => {
@@ -269,11 +294,12 @@ export function initEvents() {
         restoreJob(id);
         renderAll(); break;
       case "clear-one":
-        confirmModal("Clear this listing?", "It will be permanently removed from Job Hound.", "Clear")
-          .then(ok => { if (ok) { removeJob(id); renderAll(); } });
+        removeJob(id);
+        leave(e.target.closest(".deprow"), renderAll);
+        toast("Deleted.", 8000, () => { updateJob(id, { deleted: false }); renderAll(); });
         break;
       case "clear-all":
-        confirmModal("Clear all deprecated listings?", "Every deprecated listing will be permanently removed from Job Hound. Active roles are untouched.", "Clear all")
+        confirmModal("Delete all archived roles?", "They are removed from Job Hound. This can't be undone.", "Delete all")
           .then(ok => { if (ok) { clearDeprecated(); renderAll(); } });
         break;
     }
@@ -319,18 +345,15 @@ export function initEvents() {
     if (typing) { document.activeElement.addEventListener("blur", refreshForSetup, { once: true }); return; }
     refreshForSetup();
   });
-  // Job Hound answered: the header shows the version it reports.
+  // Job Hound answered: the footer shows the version it reports.
   on("session", async () => {
     const h = await serverHealth();
     if (h && h.version) renderVersion(String(h.version));
   });
-  renderMethodology();
 
   // restore toolbar button state from saved UI
-  if (ui.view === "table") $("viewToggle").textContent = "▤ Card view";
-  $("sortDir").textContent = ui.sortDir === "asc" ? "▲" : "▼";
-  $("editScores").classList.toggle("on", !!ui.editScores);
-  $("editScores").setAttribute("aria-pressed", String(!!ui.editScores));
+  syncViewButtons();
+  $("sortDir").textContent = ui.sortDir === "asc" ? "↑" : "↓";
   syncExpandLabel();
 }
 
@@ -364,9 +387,9 @@ function wireImportModal() {
       // the walk-through, and Job Hound's own check; a refusal leaves the
       // current one.
       const setupNote = await importSetup(data);
-      alertModal("Imported", `${n} role${n === 1 ? "" : "s"} imported. They'll be saved to Job Hound on your computer automatically.${setupNote}`);
+      alertModal("Imported", `${n} role${n === 1 ? "" : "s"} imported.${Array.isArray(data.people) && data.people.length ? ` The file's ${data.people.length === 1 ? "1 person was" : `${data.people.length} people were`} added too.` : ""}They'll be saved to Job Hound on your computer automatically.${setupNote}`);
     } catch (err) {
-      alertModal("Import failed", "Could not parse that JSON — check the format and try again.");
+      alertModal("Import failed", "Could not parse that JSON. Check the format and try again.");
     }
   });
 }
@@ -378,13 +401,7 @@ function wireJobContainer(root) {
     if (!actEl) return;
     const id = cardId(actEl);
     switch (actEl.dataset.action) {
-      case "toggle":
-      case "rowtoggle":
-        if (e.target.closest("[data-stop]")) return;
-        // Don't hijack clicks on links/inputs inside the row.
-        if (e.target.closest("a, input, select, textarea, button") &&
-            !e.target.closest(".expandbtn")) return;
-        toggleCard(id); break;
+      case "toggle": toggleCard(id); break;
       case "star": setPriority(id, +actEl.dataset.n); break;
       case "tagfilter": {
         const t = actEl.dataset.tag;
@@ -395,7 +412,8 @@ function wireJobContainer(root) {
       }
       case "deprecate":
         archiveJob(id);
-        renderAll();
+        leave(actEl.closest(".card"), renderAll);
+        toast("Archived.", 6000, () => { restoreJob(id); renderAll(); });
         break;
       case "flagfield": {
         const j = getJob(id);
@@ -403,8 +421,9 @@ function wireJobContainer(root) {
         break;
       }
       case "delete":
-        confirmModal("Delete this role?", "It will be removed from the tracker.", "Delete")
-          .then(ok => { if (ok) { removeJob(id); renderAll(); } });
+        removeJob(id);
+        leave(actEl.closest(".card"), renderAll);
+        toast("Deleted.", 8000, () => { updateJob(id, { deleted: false }); renderAll(); });
         break;
     }
   });
@@ -429,9 +448,6 @@ function wireJobContainer(root) {
     debouncedField(cardId(actEl), actEl.dataset.field, actEl.value);
   });
   root.addEventListener("keydown", e => {
-    if (e.target.matches(".chead") && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault(); toggleCard(cardId(e.target));
-    }
     if (e.target.matches(".stars") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       const id = cardId(e.target);

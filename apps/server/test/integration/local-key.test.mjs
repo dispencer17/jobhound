@@ -221,8 +221,8 @@ describe("the data folder's key, over HTTP", () => {
     // The same answer with or without a code waiting, however the caller
     // dresses the request up: a forwarded header or a foreign Host changes the
     // sentence, never whether a code shows.
-    const REFUSED = "Pairing is for phones. On this computer, open Job Hound from the Job Hound app or with npm run open.";
-    const PROXIED = /^Job Hound doesn't pair phones through a proxy on this computer/;
+    const REFUSED = "Pairing is for phones and other computers. On this computer, open Job Hound from the Job Hound app or with npm run open.";
+    const PROXIED = /^Job Hound doesn't pair devices through a proxy on this computer/;
     const dressed = [{}, { host: `evil.example:${h.port}` }, { host: `127.0.0.1.:${h.port}` }, { "x-forwarded-for": "100.64.0.9" }, { "x-real-ip": "1.2.3.4" }];
     const claimHere = (headers, code) => none("POST", "/api/pair/claim", { headers, json: { code, name: "Not a phone" } });
     const answers = [];
@@ -409,7 +409,7 @@ describe("the key across a restart", () => {
       h = await boot({ dataDir, port, env: {} });
       assert.equal(h.ctx.localKey.made, "replaced");
       assert.ok(h.logged.some(l => l.startsWith("local-key.json was damaged, so Job Hound made a new key.")), h.logged.join("\n"));
-      assert.ok(h.logged.includes("1 paired phone(s) must be paired again: Job Hound made a new key for this data folder."), h.logged.join("\n"));
+      assert.ok(h.logged.includes("1 paired device(s) must be paired again: Job Hound made a new key for this data folder."), h.logged.join("\n"));
       assert.notEqual(h.ctx.localKey.id(), firstId);
       assert.equal((await h.request("GET", "/api/jobs", { headers: p.headers, key: false })).status, 401, "the old pass is gone");
       assert.equal((await h.phone("GET", "/api/jobs", { headers: { cookie } })).status, 401, "the phone is unpaired");

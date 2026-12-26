@@ -137,7 +137,7 @@ test("before Job Hound answers there is no session; the first hello pulls, emits
   // A new install has no weights until the user chooses: every factor weighs
   // the same, and nothing is pushed on the first load.
   assert.ok(!srv.settings.has("weights"), "no weights are pushed to an empty Job Hound");
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
   assert.equal(chip.dataset.kind, "synced");
 
   FakeES.all[0].send("hello", { reconnect: true });
@@ -194,7 +194,7 @@ test("the feed's providers and task events are passed on to the rest of the app 
   assert.equal(FakeES.all.length, 1);
 });
 
-test("a change to phone access on the feed goes on the bus as 'remote-setting' with its payload, so an open Phone access section updates at once", async () => {
+test("a change to phone access on the feed goes on the bus as 'remote-setting' with its payload, so an open Phones and other computers section updates at once", async () => {
   await connect();
   const seen = [];
   on("remote-setting", e => seen.push(e.detail));
@@ -222,7 +222,7 @@ test("a job Job Hound refuses with a 400 leaves the queue with a console line an
   const line = warn.mock.calls.map(c => c.arguments.join(" ")).join("\n");
   assert.match(line, /updated_at that is not a timestamp/);
   assert.match(line, new RegExp(bad.id));
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
 });
 
 test("when Job Hound stores a job under another stamp, that stamp is adopted (no re-push on the next connect)", async () => {
@@ -278,7 +278,7 @@ test("a pull that lands while a push is on its way: everything ends saved, nothi
   assert.ok(srv.settings.get("applications")?.payload.items[j.id]);
   assert.deepEqual(st.getDirty().jobs, {});
   assert.equal(kvHasDirty(), false);
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
 });
 
 test("pushing does not wait on navigator.onLine: Job Hound is on this machine", async () => {
@@ -319,7 +319,7 @@ test("the chip: can't reach Job Hound, then a phone that isn't paired (a tap ope
   srv.mode = "unpaired";
   chip.click();                               // not paired-yet: a tap only tries again
   await settle();
-  assert.equal(chip.textContent, "This phone isn't paired — tap to pair");
+  assert.equal(chip.textContent, "This device isn't paired — tap to pair");
   assert.equal(chip.dataset.kind, "unpaired");
   assert.deepEqual(assigned, []);
   chip.click();
@@ -328,20 +328,20 @@ test("the chip: can't reach Job Hound, then a phone that isn't paired (a tap ope
   srv.mode = "ok";
   FakeES.all.at(-1).send("hello", {});
   await settle();
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
   assert.deepEqual(sync.syncSession(), { user: { id: "local", email: "" } });
 });
 
 test("the chip follows api.js too: another part of the app finding the phone unpaired shows on it", async () => {
   await connect();
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
   const saved = globalThis.fetch;
   globalThis.fetch = async () => reply(401, { ok: false, error: "This device is not paired with Job Hound yet.", needsPairing: true });
   try { await api("/api/settings/profile").catch(() => {}); } finally { globalThis.fetch = saved; }
-  assert.equal(chip.textContent, "This phone isn't paired — tap to pair");
+  assert.equal(chip.textContent, "This device isn't paired — tap to pair");
   globalThis.fetch = async () => reply(200, { ok: true, row: null });
   try { await api("/api/settings/profile"); } finally { globalThis.fetch = saved; }
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
 });
 
 test("the page token the open page stored goes with every request api() makes, and none when none is stored", async () => {
@@ -427,7 +427,7 @@ test("a window Job Hound did not let in: the chip says so, a tap goes to /open, 
     assert.equal(FakeES.all.length, before + 1, "the feed was opened again");
     FakeES.all.at(-1).send("hello", {});
     await settle();
-    assert.equal(chip.textContent, "✓ Saved");
+    assert.equal(chip.textContent, "Saved");
     assert.ok(srv.jobs.has(j.id), "the waiting edit reached Job Hound");
     assert.deepEqual(st.getDirty().jobs, {});
   } finally { mock.timers.reset(); }
@@ -443,7 +443,7 @@ test("a one-off 'can't reach' from elsewhere in the app is checked again, so the
     assert.equal(chip.textContent, "Can't reach Job Hound — retrying");
     mock.timers.tick(5000);                       // Job Hound answered all along (the feed never dropped)
     await settle();
-    assert.equal(chip.textContent, "✓ Saved");
+    assert.equal(chip.textContent, "Saved");
     assert.ok(srv.calls.some(c => c.url === "/api/health"));
   } finally { mock.timers.reset(); }
 });
@@ -526,7 +526,7 @@ test("locked while the feed stays up: Job Hound is asked again every few seconds
     mock.timers.tick(10000);
     await settle();
     assert.ok(healthChecks() > seen);
-    assert.equal(chip.textContent, "✓ Saved");
+    assert.equal(chip.textContent, "Saved");
     assert.equal(FakeES.all.length, feeds, "the feed that stayed up is kept");
     seen = healthChecks();
 
@@ -554,7 +554,7 @@ test("locked: a new page token stored by another tab tries again at once", async
     ls.set("jh-page", TOKENS);
     page.dispatchEvent(Object.assign(new Event("storage"), { key: "jh-page", oldValue: null, newValue: TOKENS }));
     await settle();
-    assert.equal(chip.textContent, "✓ Saved");
+    assert.equal(chip.textContent, "Saved");
     assert.ok(srv.jobs.has(j.id), "what waited was saved");
     assert.equal(srv.calls.at(-1).headers?.["X-Job-Hound-Page"], TOKENS, "with the new token");
   } finally {
@@ -580,7 +580,7 @@ test("locked, with nothing left to push (another tab saved it): a save asks Job 
 
     await sync.flush();
     await settle();
-    assert.equal(chip.textContent, "✓ Saved");
+    assert.equal(chip.textContent, "Saved");
   } finally { mock.timers.reset(); }
 });
 

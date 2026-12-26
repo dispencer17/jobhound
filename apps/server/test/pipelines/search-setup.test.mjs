@@ -159,7 +159,7 @@ describe("no setup row yet", () => {
     t.after(() => h.close());
     const result = await searchPipeline(h.task, h.ctx);
     assert.equal(result.ok, true);
-    assert.ok(h.task.said(/Your setup was never reviewed.*⚙ Agent → Setup/), h.task.lines.join("\n"));
+    assert.ok(h.task.said(/Your setup was never reviewed.*Agent → Setup/), h.task.lines.join("\n"));
     assert.ok(!enrich.seen.some(([step]) => step === "stale" || step === "research"), JSON.stringify(enrich.seen.map(([s]) => s)));
     assert.equal(h.job("t1").loc_.rent, "4BR median $2,650/mo — Columbus metro, Zillow Nov 2026");
   });

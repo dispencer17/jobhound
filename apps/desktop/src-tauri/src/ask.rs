@@ -2,7 +2,10 @@
 //! (also before a restart to update); "Job Hound couldn't check whether a
 //! task is running. Quit anyway?" (or "Restart to update anyway?") when the
 //! server it started did not say how many tasks run; and "Job Hound <v> is
-//! ready. Restart to update now?" (update.rs).
+//! ready. Restart to update now?" (update.rs). Two more come before this
+//! computer opens another one's Job Hound, or stops doing so (switch.rs): a
+//! task running in the server that would be stopped, and what "Use this
+//! computer on its own" means.
 //!
 //! Asked with rfd directly, not through tauri-plugin-dialog. That plugin puts
 //! a script into every web view, the app's window included, that replaces
@@ -26,6 +29,24 @@ pub const QUIT: &str = "Quit";
 pub const KEEP_RUNNING: &str = "Keep running";
 pub const RESTART_NOW: &str = "Restart now";
 pub const LATER: &str = "Later";
+pub const BUSY_CONNECT: &str = "A task is still running on this computer. Connecting stops it. Connect anyway?";
+pub const UNKNOWN_CONNECT: &str =
+    "Job Hound couldn't check whether a task is running on this computer. Connecting would stop it. Connect anyway?";
+pub const CONNECT: &str = "Connect";
+pub const ON_ITS_OWN: &str = "Use this computer on its own?\n\n\
+    Job Hound here opens the list kept on this computer again, not your main computer's. \
+    If scheduled searches are on in that list, they run on this computer again.\n\n\
+    Changes made here that your main computer hasn't received yet are kept, and are sent if you connect to the same address again. \
+    Your main computer goes on listing this one until you remove it there.";
+/// The same while desktop.json cannot be read.
+pub const ON_ITS_OWN_UNREAD: &str = "Use this computer on its own?\n\n\
+    Job Hound couldn't read its settings on this computer, so it can't tell which list it opened before. \
+    If you go on, it opens the list kept on this computer, with new settings in place of the ones it couldn't read. \
+    If scheduled searches are on in that list, they run on this computer.\n\n\
+    If this computer opened your main computer's list, you can connect to it again afterwards.";
+pub const USE_ON_ITS_OWN: &str = "Use on its own";
+pub const STAY_CONNECTED: &str = "Stay connected";
+pub const NOT_NOW: &str = "Not now";
 
 /// What comes before quitting, or restarting to update, the server this app
 /// started, from what it answered when asked for its task counts.
@@ -84,6 +105,38 @@ pub fn restart_to_update(app: &AppHandle, question: &str) -> (bool, &'static str
     match ask(app, question, rfd::MessageLevel::Info, RESTART_NOW, LATER) {
         Ok(answer) => (is_restart(&answer), restart_answer_name(&answer)),
         Err(why) => (false, why),
+    }
+}
+
+/// Before the server this app started is stopped to open another
+/// computer's Job Hound, when tasks run in it (or it did not say): (true to
+/// connect, the answer's name for the log). If it cannot be asked, the
+/// answer is keep running.
+pub fn connect_anyway(app: &AppHandle, unknown: bool) -> (bool, &'static str) {
+    match ask(app, if unknown { UNKNOWN_CONNECT } else { BUSY_CONNECT }, rfd::MessageLevel::Warning, CONNECT, KEEP_RUNNING) {
+        Ok(answer) => two_ways(&answer, CONNECT, KEEP_RUNNING),
+        Err(why) => (false, why),
+    }
+}
+
+/// ON_ITS_OWN, or ON_ITS_OWN_UNREAD: (true to use this computer's own list,
+/// the answer's name for the log). If it cannot be asked, the answer is no.
+pub fn use_on_its_own(app: &AppHandle, unread: bool) -> (bool, &'static str) {
+    let (text, no) = if unread { (ON_ITS_OWN_UNREAD, NOT_NOW) } else { (ON_ITS_OWN, STAY_CONNECTED) };
+    match ask(app, text, rfd::MessageLevel::Info, USE_ON_ITS_OWN, no) {
+        Ok(answer) => two_ways(&answer, USE_ON_ITS_OWN, no),
+        Err(why) => (false, why),
+    }
+}
+
+/// Which of two buttons was pressed: (whether it was `yes`, its name for the
+/// log). Linux reports Ok for the first one; closing the question is no.
+pub fn two_ways(answer: &rfd::MessageDialogResult, yes: &'static str, no: &'static str) -> (bool, &'static str) {
+    match answer {
+        rfd::MessageDialogResult::Ok | rfd::MessageDialogResult::Yes => (true, yes),
+        rfd::MessageDialogResult::Custom(label) if label == yes => (true, yes),
+        rfd::MessageDialogResult::Custom(label) if label == no => (false, no),
+        _ => (false, "closed without an answer"),
     }
 }
 
@@ -176,6 +229,24 @@ mod tests {
         assert_eq!(restart_answer_name(&R::Ok), "Restart now");
         assert_eq!(restart_answer_name(&R::Custom(LATER.into())), "Later");
         assert_eq!(restart_answer_name(&R::Cancel), "closed without an answer");
+    }
+
+    #[test]
+    fn only_the_first_button_connects_or_goes_back() {
+        for (yes, no) in [(CONNECT, KEEP_RUNNING), (USE_ON_ITS_OWN, STAY_CONNECTED), (USE_ON_ITS_OWN, NOT_NOW)] {
+            assert_eq!(two_ways(&R::Custom(yes.into()), yes, no), (true, yes));
+            assert_eq!(two_ways(&R::Ok, yes, no), (true, yes)); // Linux: the first button
+            assert_eq!(two_ways(&R::Custom(no.into()), yes, no), (false, no));
+            for closed in [R::Cancel, R::No, R::Custom(String::new()), R::Custom(QUIT.into())] {
+                assert_eq!(two_ways(&closed, yes, no), (false, "closed without an answer"), "{closed:?}");
+            }
+        }
+        for text in [BUSY_CONNECT, UNKNOWN_CONNECT] {
+            assert!(text.contains("on this computer") && text.ends_with("Connect anyway?"), "{text}");
+        }
+        for text in [ON_ITS_OWN, ON_ITS_OWN_UNREAD] {
+            assert!(!text.contains("  "), "{text}");
+        }
     }
 
     fn jh(running: u64, waiting: u64, counted: bool) -> Probe {

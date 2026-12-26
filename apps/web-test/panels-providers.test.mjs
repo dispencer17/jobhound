@@ -100,6 +100,7 @@ test("every provider status reads as plain words", () => {
     [{ status: "no_models" }, "Signed in, no models listed", "warn", /Choose for me/],
     [{ status: "installed" }, "Installed, not checked yet", "", /Check again/],
     [{ status: "error", error: "Alpha did not answer within 10 s." }, "Couldn't check", "bad", /did not answer within 10 s/],
+    [{ status: "error", timedOut: true, error: "Alpha did not answer within 10 s." }, "Couldn't check yet", "warn", /looks again by itself/],
     [{ status: "something-new" }, "Couldn't check", "bad", /Check again/]
   ];
   for (const [p, label, kind, detail] of cases) {
@@ -355,7 +356,7 @@ test("saving a choice sends exactly { primary } or { stages }, and adopts what t
     { method: "PUT", path: "/api/models", body: { stages: { tailor: null } } },
     { method: "PUT", path: "/api/models", body: { primary: null } }
   ]);
-  assert.equal(m.state.slotMsg.primary.text, "✓ Saved");
+  assert.equal(m.state.slotMsg.primary.text, "Saved");
 });
 
 test("a refusal is shown next to the control, and the control shows the saved value again", async () => {
@@ -451,7 +452,7 @@ test("the section's HTML: its own ids, the heading and what it is for", () => {
   assert.equal(typeof wire, "function");
   assert.match(html, /id="pv-section"/);
   assert.match(html, /<h3>AI providers &amp; models<\/h3>/);
-  assert.match(html, /Job Hound uses an AI program you already pay for and are signed in to on your computer\. Pick which one does the work\./);
+  assert.match(html, /Job Hound does its work with an AI program on your computer, on the plan you already pay for\. One is enough\. With more than one, pick below which does the work\./);
   for (const id of html.match(/id="[^"]+"/g)) assert.match(id, /^id="pv-/);
   assert.doesNotMatch(html, /bridge|Supabase|server|API/i);
 });
@@ -495,7 +496,7 @@ test("wire(): loads, saves a change, shows a refusal next to it, and goes quiet 
   await settle();
   assert.ok(calls.includes('PUT /api/models {"primary":{"provider":"alpha","model":"a-big","effort":"high"}}'), calls.join("\n"));
   assert.equal(selectedValue(root.querySelector("#pv-slot-primary").innerHTML, "pv-primary-effort"), "high");
-  assert.match(root.querySelector("#pv-slot-primary").innerHTML, /✓ Saved/);
+  assert.match(root.querySelector("#pv-slot-primary").innerHTML, /Saved/);
 
   // "Same as above" for one step.
   fire(section, "change", { dataset: { pv: "choice", slot: "apply", field: "provider" }, value: "beta" });
@@ -533,14 +534,14 @@ test("wire(): Check again asks for a fresh look and says when it is done", async
   fire(root.querySelector("#pv-section"), "click", button);
   await settle();
   assert.ok(asked.includes("/api/providers?refresh=1"));
-  assert.equal(root.querySelector("#pv-check-status").textContent, "✓ Checked just now");
+  assert.equal(root.querySelector("#pv-check-status").textContent, "Checked just now");
   assert.equal(button.disabled, false);
 });
 
 test("wire(): a switch that is refused goes back and says why", async () => {
   const root = fakeRoot();
   const request = async (path, init = {}) => {
-    if (init.method === "PUT") { const { ApiError } = await import("../web/js/api.js"); throw new ApiError("This can only be changed from the computer that runs Job Hound, not from a phone.", { status: 403 }); }
+    if (init.method === "PUT") { const { ApiError } = await import("../web/js/api.js"); throw new ApiError("This can only be changed on the computer that runs Job Hound, not from another device.", { status: 403 }); }
     return path.startsWith("/api/providers") ? { providers: providers(), config: {} } : { models: normModels(null) };
   };
   wireProviders(root, { request, isComputer: async () => false, events: fakeBus(), doc: null });
@@ -549,7 +550,7 @@ test("wire(): a switch that is refused goes back and says why", async () => {
   await settle();
   const html = root.querySelector("#pv-providers").innerHTML;
   assert.match(html, /data-pv="toggle" data-id="alpha"[^>]* checked>/);
-  assert.match(html, /This can only be changed from the computer that runs Job Hound, not from a phone\./);
+  assert.match(html, /This can only be changed on the computer that runs Job Hound, not from another device\./);
 });
 
 test("wire() on a panel without the section does nothing", () => {
@@ -813,6 +814,6 @@ test("panels.css uses only the colour variables app.css defines, and keeps the l
   for (const [, name] of css.matchAll(/var\((--[a-z0-9-]+)/gi)) assert.ok(defined.has(name), `${name} is defined in app.css`);
   // agent.js wraps each section in its own <div>, which makes it a :first-child
   // and app.css's `.agsection:first-child` would drop its top line.
-  assert.match(css, /\.agsection\.pvsection,\s*\.agsection\.phsection\s*\{[^}]*border-top:1px solid var\(--border\)/);
+  assert.match(css, /\.agsection\.pvsection,\s*\.agsection\.phsection\s*\{[^}]*border-top:1px solid var\(--line\)/);
   assert.doesNotMatch(css, /overflow-x:\s*(auto|scroll)|white-space:\s*nowrap/, "nothing that makes a phone scroll sideways");
 });

@@ -1,5 +1,7 @@
-// Phone access: find this computer's reachable addresses and, when the user
-// switched it on, open extra listeners for phones.
+// "Phones and other computers" (phone access, in this code's own words): find
+// this computer's reachable addresses and, when the user switched it on, open
+// extra listeners for paired devices. What is said of a phone in these
+// comments holds for another computer too.
 //
 // The main listener stays on 127.0.0.1 and is never touched here. The extra
 // ones are bound as narrowly as the user's choice allows:
@@ -36,10 +38,10 @@ const VIRTUAL_ADAPTER = /^(vEthernet|veth|virbr|vmnet|vboxnet|docker|br-)|WSL|Hy
 const TAILSCALE_NAME = /tailscale/i;
 const TAILSCALE_V6 = /^fd7a:115c:a1e0:/i;
 
-const STARTING = "Phone access will start once Job Hound itself has finished starting.";
-const NO_TAILSCALE = "Phone access is on, but Tailscale isn't running on this computer, so no phone can connect yet. " +
+const STARTING = "Phones and other computers can connect once Job Hound itself has finished starting.";
+const NO_TAILSCALE = "This is switched on, but Tailscale isn't running on this computer, so no phone or other computer can connect yet. " +
   "Start Tailscale and Job Hound will notice within a minute.";
-const NO_NETWORK = "Phone access is on, but this computer isn't connected to a network a phone could use. " +
+const NO_NETWORK = "This is switched on, but this computer isn't connected to a network that a phone or another computer could use. " +
   "Connect it to your Wi-Fi or local network and Job Hound will notice within a minute.";
 
 function octets(address) {
@@ -68,20 +70,20 @@ export function isPrivateLanAddress(address) {
 function failureSentence(err, target) {
   const code = err?.code || "";
   if (code === "EADDRINUSE") {
-    return `Phone access couldn't start because another program is already using port ${target.port}. ` +
-      "Close that program, then turn phone access off and on again.";
+    return `Phones and other computers can't connect, because another program is already using port ${target.port}. ` +
+      "Close that program, then switch this off and on again.";
   }
   if (code === "EADDRNOTAVAIL") {
-    return "Phone access couldn't start because this computer no longer has the address it was going to use. " +
+    return "Phones and other computers can't connect, because this computer no longer has the address it was going to use. " +
       (target.kind === "tailscale"
         ? "Check that Tailscale is running; Job Hound will try again by itself."
         : "Check that this computer is still connected to the network; Job Hound will try again by itself.");
   }
   if (code === "EACCES") {
-    return `Phone access couldn't start because this computer didn't allow Job Hound to use port ${target.port}. ` +
-      "Check your firewall or security software, then turn phone access off and on again.";
+    return `Phones and other computers can't connect, because this computer didn't allow Job Hound to use port ${target.port}. ` +
+      "Check your firewall or security software, then switch this off and on again.";
   }
-  return `Phone access couldn't start (${code || err?.message || "unknown problem"}). Turn it off and on again to retry.`;
+  return `Phones and other computers can't connect (${code || err?.message || "unknown problem"}). Switch this off and on again to retry.`;
 }
 
 /**
@@ -122,7 +124,7 @@ export function createRemote({
   function wanted() {
     let payload = null;
     try { payload = store.getSetting("remote", null); }
-    catch (err) { log(`remote: couldn't read the phone access setting: ${err?.message || err}`); }
+    catch (err) { log(`remote: couldn't read the setting for phones and other computers: ${err?.message || err}`); }
     const p = payload && typeof payload === "object" ? payload : {};
     // Anything that is not exactly `true` / "lan" means the safer choice.
     return { enabled: p.enabled === true, bind: p.bind === "lan" ? "lan" : "tailscale" };
@@ -169,7 +171,7 @@ export function createRemote({
       s.listen({ host: target.address, port: target.port }, () => {
         s.off("error", failed);
         // After it is up, an error must not become an uncaught exception.
-        s.on("error", err => log(`remote: the phone access listener on ${target.address} reported a problem: ${err?.message || err}`));
+        s.on("error", err => log(`remote: the listener for phones and other computers on ${target.address} reported a problem: ${err?.message || err}`));
         // If it ever stops by itself, forget it so the next re-check opens a new one.
         s.on("close", () => { if (listeners.get(target.address)?.server === s) listeners.delete(target.address); });
         listeners.set(target.address, { server: s, port: target.port });
@@ -258,7 +260,7 @@ export function createRemote({
       : open.length ? `listening on ${open.join(", ")}${message ? ` (${message})` : ""}` : message;
     if (summary !== lastLogged) {
       lastLogged = summary;
-      log(`remote: phone access ${summary}`);
+      log(`remote: phones and other computers: ${summary}`);
     }
   }
 
@@ -267,7 +269,7 @@ export function createRemote({
     // One at a time, in order: a second change while a listener is still
     // opening must see the finished result of the first.
     const run = () => sync().catch(err => {
-      message = `Phone access couldn't be updated (${err?.message || err}).`;
+      message = `Job Hound couldn't change how phones and other computers connect (${err?.message || err}).`;
       log(`remote: ${message}`);
     });
     queue = queue.then(run, run);

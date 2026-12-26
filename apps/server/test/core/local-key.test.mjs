@@ -89,7 +89,7 @@ describe("the key file", () => {
       const logged = [];
       const k = createLocalKey({ root, log: l => logged.push(l) });
       assert.equal(k.made, "replaced", damaged.slice(0, 40));
-      assert.deepEqual(logged, ["local-key.json was damaged, so Job Hound made a new key. Each browser has to be opened from Job Hound again, and each phone paired again."]);
+      assert.deepEqual(logged, ["local-key.json was damaged, so Job Hound made a new key. Each browser has to be opened from Job Hound again, and each paired device paired again."]);
       const now = readKeyFile(root);
       assert.ok(now && now.length === 32);
       assert.equal(keyIdFor(now), k.id());

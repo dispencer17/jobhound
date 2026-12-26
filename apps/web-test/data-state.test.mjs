@@ -267,7 +267,7 @@ test("a role's sources say 'Last checked', and a removed role says 'last checked
     verifiedAt: "2026-12-08", httpStatus: 200, sources: [{ name: "posting", url: "https://jobs.example.test/l/1" }]
   });
   const html = cardBody(j);
-  assert.match(html, /Last checked: Dec 8, 2026 \(HTTP 200\)\./);
+  assert.match(html, /Last checked Dec 8, 2026\./);
   assert.doesNotMatch(html, /verified live/i);
 
   st.addJob({ company: "Gone Co", role: "R", listing: "deprecated", lastVerified: "2026-11-30", deprecatedReason: "posting gone on 2 consecutive checks" });

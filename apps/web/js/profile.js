@@ -146,8 +146,7 @@ function editorHTML(p) {
   const pay = p.target_total_comp_usd || {};
   const loc = p.locations || {};
   const run = { ...DEFAULT_RUN, ...(p.run || {}) };
-  return `<h2>👤 Your search profile</h2>
-  <p class="hint">This is what your agent matches roles against every run. Plain language is fine — be specific where it matters to you and leave the rest blank.</p>
+  return `<h2>Search profile</h2>
 
   <div class="pfsec"><h3>What you're looking for</h3>
     <label class="noteslabel" for="pfTitles">Job titles</label>
@@ -220,7 +219,7 @@ function editorHTML(p) {
     <textarea class="edit" id="pfNotes" rows="3" placeholder="e.g. a shorter commute matters more to me than a bigger title">${esc(p.notes || "")}</textarea>
   </div>
 
-  <div id="pferr" role="alert" style="color:var(--bad);font-size:13px;margin-top:8px"></div>
+  <div id="pferr" role="alert" style="color:var(--danger);font-size:13px;margin-top:8px"></div>
   <div class="modalactions">
     <button class="btn ghost" data-action="close-modal">Cancel</button>
     <button class="btn primary" id="pfSave">Save profile</button>
@@ -228,13 +227,13 @@ function editorHTML(p) {
 }
 
 export async function openProfileModal() {
-  const stillShown = modal('<h2>👤 Your search profile</h2><p class="hint">Loading…</p>');
+  const stillShown = modal('<h2>Your search profile</h2><p class="hint">Loading…</p>');
   let p;
   try { p = (await getSetting("profile")) || {}; }
   catch (err) {
     if (!stillShown()) return;
     // Not a blank form: saving one would replace the real profile with it.
-    modal(`<h2>👤 Your search profile</h2>
+    modal(`<h2>Your search profile</h2>
       <p>Couldn't load your profile: ${esc(err?.message || String(err))}</p>
       <div class="modalactions"><button class="btn primary" data-action="close-modal">Close</button></div>`);
     return;
@@ -381,7 +380,7 @@ export async function offerProfileUpdate(entry, job) {
     <p>${c.detail}</p>
     <p class="hint" style="margin-top:10px">Your agent uses these numbers to decide what's worth showing you. Keeping them accurate means fewer near-misses land in <b>Needs your input</b> — and fewer good roles get filtered out before you see them.</p>
     <p style="margin-top:12px"><b>${c.question}</b></p>
-    ${conflicts.length > 1 ? `<p class="hint">(${conflicts.length - 1} other difference${conflicts.length > 2 ? "s" : ""} noted — you can adjust everything in 👤 Profile.)</p>` : ""}
+    ${conflicts.length > 1 ? `<p class="hint">(${conflicts.length - 1} other difference${conflicts.length > 2 ? "s" : ""} noted — you can adjust everything in Profile.)</p>` : ""}
     <div class="modalactions">
       <button class="btn ghost" id="pcKeep">${esc(c.keepLabel)}</button>
       <button class="btn primary" id="pcApply">Yes, update it</button>

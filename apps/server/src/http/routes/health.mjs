@@ -20,6 +20,11 @@
 // file can check it, so it tells anyone else nothing. A malformed nonce gets
 // no proof, a paired phone or an unpaired device never does, and the secret
 // is in no answer.
+//
+// `webBuild` is the build number of the web app being served (web-build.mjs).
+// A page left open compares it with its own and offers to refresh when they
+// differ: `version` is the release, which two builds of the app can share.
+// Like `version`, only this computer and paired devices get it.
 import { HttpError, sendOk } from "../util.mjs";
 
 /** The name every health answer gives, so a caller can tell Job Hound from another program on the port. */
@@ -67,6 +72,14 @@ export function routes(ctx) {
       return true;
     }
 
+    // A number that cannot be read is left out: the page then offers nothing.
+    // Read before the models: a window told of a new choice while its question
+    // is still open takes that answer, so nothing may wait on the disk between
+    // looking the models up and answering.
+    let webBuild = "";
+    try { webBuild = (await ctx.webBuild?.()) || ""; }
+    catch { webBuild = ""; }
+
     // Which model each stage would use right now. Working that out can fail
     // (no provider signed in yet), and a health check must still answer then.
     let models = null;
@@ -82,6 +95,7 @@ export function routes(ctx) {
     const out = {
       ...identity(),
       version: typeof ctx.version === "string" ? ctx.version : "",
+      ...(typeof webBuild === "string" && webBuild ? { webBuild } : {}),
       capabilities,
       tasks: ctx.engine.counts(),
       models,

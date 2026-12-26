@@ -11,7 +11,7 @@
 //
 // The status chip (#syncchip) says one of:
 //   "✓ Saved" · "Saving…" · "Can't reach Job Hound — retrying"
-//   · "This phone isn't paired — tap to pair" (the tap opens /pair)
+//   · "This device isn't paired — tap to pair" (the tap opens /pair)
 //   · "This window isn't let in — tap to try again" (a window on the computer
 //     that Job Hound did not let in, or no longer does: the tap goes to /open,
 //     which the Job Hound window turns into a fresh way in, and which a
@@ -71,8 +71,8 @@ export function syncSession() { return session; }
 
 // ---------- status chip ----------
 const CHIP = {
-  unpaired: ["unpaired", "This phone isn't paired — tap to pair",
-    "Tap to open the pairing page, then enter the code shown on your computer (⚙ Agent → Phone access)."],
+  unpaired: ["unpaired", "This device isn't paired — tap to pair",
+    "Tap to open the pairing page, then enter the code shown on the computer Job Hound runs on (Agent → Phones and other computers → Pair a device)."],
   locked: ["locked", "This window isn't let in — tap to try again",
     "Job Hound only answers windows it opened itself. If this stays, open Job Hound again from its app or with npm run open."],
   unreachable: ["offline", "Can't reach Job Hound — retrying",
@@ -80,7 +80,7 @@ const CHIP = {
   saving: ["syncing", "Saving…", "Saving your changes to Job Hound on your computer."],
   error: ["error", "Couldn't save — retrying", ""],
   connecting: ["syncing", "Connecting…", "Connecting to Job Hound on your computer."],
-  saved: ["synced", "✓ Saved", "Everything is saved in Job Hound on your computer."]
+  saved: ["synced", "Saved", "Everything is saved in Job Hound on your computer."]
 };
 
 // A tab still open on the old localhost address: Job Hound answers only its
@@ -195,14 +195,15 @@ function startFeed() {
       // The setup is taken, never pushed: only saveSetup writes it, through
       // Job Hound's own check. setup-store emits "setup" itself.
       if (p.new?.key === "setup") applyRemoteSetup(p.new);
-      // Phone access changed (here, in another window, or on the computer):
-      // an open Phone access section (phone.js) reads it again at once.
+      // Phone access changed (here, in another window, or on the computer): an
+      // open Phones and other computers section (phone.js) reads it at once.
       if (p.new?.key === "remote") emit("remote-setting", p.new.payload);
     })
     .subscribe(status => {
       // Every connect and reconnect: the feed has no replay, so each one does
       // a full reconciliation pass.
-      if (status === "SUBSCRIBED") { setConn("ok"); pullAll(); }
+      // "feed-open" lets update.js ask whether the app was updated meanwhile.
+      if (status === "SUBSCRIBED") { setConn("ok"); pullAll(); emit("feed-open"); }
       else if (status === "CHANNEL_ERROR") probe();
     });
 }

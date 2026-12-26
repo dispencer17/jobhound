@@ -69,7 +69,7 @@ describe("before anything is started", () => {
     try {
       const task = env.start(createApplyPipeline(fakeDeps()), { options: OPTIONS({ docs: { cover: DOCS().cover } }) });
       await ended(task);
-      assert.equal(task.error, "No resume to upload — choose one in ⚙ Agent → Resume & CV.");
+      assert.equal(task.error, "No resume to upload — choose one in Agent → Documents.");
       assert.equal(env.llm.calls.length, 0);
       assert.deepEqual(env.internal.calls, []);
     } finally { env.close(); }
@@ -404,7 +404,7 @@ describe("what the agent is started with", () => {
         const task = env.start(createApplyPipeline(fakeDeps()), { options: OPTIONS({ docs: { resume, cover: DOCS().cover } }) });
         await ended(task);
         assert.equal(task.state, "failed", JSON.stringify(resume));
-        assert.equal(task.error, "No resume to upload — choose one in ⚙ Agent → Resume & CV.");
+        assert.equal(task.error, "No resume to upload — choose one in Agent → Documents.");
         assert.equal(env.llm.calls.length, 0);
         assert.ok(!fs.existsSync(path.join(task.dir, "Resume.docx")));
       } finally { env.close(); }

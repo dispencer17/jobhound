@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "shell-pages",
-  "description": "The shell's own starting and problem pages, served from the app's bundled files (ui/) in windows labelled shell-<n>. They may call exactly the three commands the problem page needs. No capability names the main window, and none has a remote URL, so the page from the local server (http://127.0.0.1:<port>) can call no command and no plugin.",
+  "description": "The shell's own pages (starting, problem, connect, unreachable), served from the app's bundled files (ui/) in windows labelled shell-<n>. They may call exactly the commands those pages need, and each command also refuses every page but the ones it is for (src/commands.rs): the problem page's retry, use_this_computer, open_log_folder and quit; the connect page's connect, cancel_connect and use_this_computer; the unreachable page's main_computer, retry, change_address and use_this_computer. No capability names the main window, and none has a remote URL, so the page in it, from the local server (http://127.0.0.1:<port>) or from the user's main computer, can call no command and no plugin.",
   "windows": ["shell-*"],
-  "permissions": ["allow-retry", "allow-open-log-folder", "allow-quit"]
+  "permissions": [
+    "allow-retry",
+    "allow-open-log-folder",
+    "allow-quit",
+    "allow-connect",
+    "allow-cancel-connect",
+    "allow-change-address",
+    "allow-use-this-computer",
+    "allow-main-computer"
+  ]
 }

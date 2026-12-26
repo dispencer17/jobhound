@@ -6,7 +6,8 @@
 //     the setup, the weights, and the weekly search switched on at Done
 //   · Back, Finish later (the button, ✕, Escape, a click beside the dialog),
 //     the "Finish setup" bar, and opening again at the stored step
-//   · step 6 reads the AI programs live and works with none; step 7 uploads
+//   · step 6 reads the AI programs live, installs and signs in from a button,
+//     and works with none; step 7 uploads
 // Every place here is neutral (a climbing gym, made-up cities).
 // Run: node --test "apps/web-test/data-*.test.mjs"
 import { test, beforeEach, mock } from "node:test";
@@ -22,8 +23,10 @@ const store = await import("../web/js/setup-store.js");
 const api = await import("../web/js/api.js");
 const kv = await import("../web/js/kv.js");
 const walk = await import("../web/js/onboarding.js");
+const bus = await import("../web/js/util.js");
 await import("../web/js/agent.js");               // loaded by step 7's upload; loaded here so a click needn't wait for it
 const { PRESETS } = await import("../web/js/glossary.js");
+const { RELOOK_MS } = await import("../web/js/providers.js");
 const { catalog } = await import("../server/src/http/routes/setup.mjs");
 
 const $ = id => document.getElementById(id);
@@ -68,6 +71,9 @@ test("who sees it: a new install on the computer; data from before setup, or a p
   assert.deepEqual(phone({ profile: { target_titles: ["analyst"] } }), { show: false, step: "", bar: "" });
 });
 
+const LEFT_ALONE = { puts: 0, row: false };
+const saved = () => ({ puts: jh.puts().length, row: store.hasSetupRow() });
+
 test("a new install opens at Welcome with the focus on its heading; opening it saves nothing", async () => {
   await walk.maybeOnboard({ recheck: true });
   await settle();
@@ -77,8 +83,50 @@ test("a new install opens at Welcome with the focus on its heading; opening it s
   // It says what leaves the computer too.
   assert.match(html(), /Your data is kept on this computer/);
   assert.match(html(), /id="wt-load"/, "a setup file can be loaded on the first step");
+  assert.doesNotMatch(html(), /desktop\/connect|already use Job Hound/, "a browser has no program that could connect");
   assert.match(html(), /id="wt-close" aria-label="Finish later"/);
   assert.equal(jh.puts().length, 0);
+});
+
+// The desktop program puts __JH_DESKTOP__ in the page of its own computer's
+// Job Hound, and catches /desktop/connect: the server has no such page.
+async function welcomeWith(word, { trusted = true } = {}) {
+  if (word === undefined) delete globalThis.__JH_DESKTOP__; else globalThis.__JH_DESKTOP__ = word;
+  jh.trusted = trusted;
+  try {
+    await api.serverHealth(true);
+    await walk.maybeOnboard({ recheck: true });
+    await settle();
+    return isOpen() ? html() : "";
+  } finally { delete globalThis.__JH_DESKTOP__; jh.trusted = true; await api.serverHealth(true); }
+}
+const LINK = /<a href="\/desktop\/connect" id="wt-connect">I already use Job Hound on another computer<\/a>/;
+
+test("in the desktop program, the first step links to another computer's Job Hound", async () => {
+  const first = await welcomeWith(Object.freeze({ connect: true }));
+  assert.match(first, LINK);
+  // After the way in and the setup file: it is the way for the few.
+  assert.ok(first.indexOf('id="wt-connect"') > first.indexOf('id="wt-load"'), "the last thing on the page");
+  // The program opens a window of its own for it and leaves this page as it is.
+  await press("wt-connect");
+  assert.deepEqual(saved(), LEFT_ALONE, "using it saves nothing: this computer's list opens as new the next time");
+  assert.equal(heading(), "Welcome to Job Hound");
+  await press("wt-next");
+  assert.equal(heading(), "The work you want");
+  assert.doesNotMatch(html(), LINK, "on the first step only");
+});
+
+for (const [where, word] of [["a browser", undefined], ["a program that cannot connect", { connect: false }], ["a program that says something else", { connect: "yes" }], ["a word that is not an object", true]]) {
+  test(`the link is not there in ${where}`, async () => {
+    const first = await welcomeWith(word);
+    assert.match(first, /id="wt-load"/, "the first step is open");
+    assert.doesNotMatch(first, /desktop\/connect|already use Job Hound/);
+  });
+}
+
+test("nor on a paired device, whatever its page holds: it gets no walk-through at all", async () => {
+  assert.equal(await welcomeWith(Object.freeze({ connect: true }), { trusted: false }), "");
+  assert.doesNotMatch($("setupbar").innerHTML, /desktop\/connect/);
 });
 
 test("Job Hound not reachable yet: nothing opens, and the next check opens it", async () => {
@@ -119,7 +167,7 @@ test("on a paired phone it never opens; one line says to finish it on the comput
     await settle();
     assert.equal(isOpen(), false);
     assert.equal($("setupbar").hidden, false);
-    assert.match($("setupbar").innerHTML, /Finish it in Job Hound on the computer/);
+    assert.match($("setupbar").innerHTML, /Finish it on the computer Job Hound runs on; it can&#39;t be changed from this device/);
     assert.doesNotMatch($("setupbar").innerHTML, /<button/);
     assert.equal(await walk.startWalkthrough(), false);
     assert.equal(isOpen(), false);
@@ -390,7 +438,7 @@ test("step 4: a factor form still open stops Next; I'll set these myself leaves 
   for (let i = 0; i < 3; i++) await press("wt-next");
   assert.equal(heading(), walk.DONE_TITLE);
   await press("wt-next");
-  assert.equal(opened, 1, "⚖ Priorities opened");
+  assert.equal(opened, 1, "Priorities opened");
 });
 
 test("step 6 reads the AI programs live: their state, a switch that can't turn on a missing one, Check again", async () => {
@@ -406,8 +454,9 @@ test("step 6 reads the AI programs live: their state, a switch that can't turn o
   assert.match(list, /Alpha/);
   assert.match(list, /Ready/);
   assert.match(list, /aria-label="Use Gamma" disabled/, "not installed: off and disabled");
-  assert.doesNotMatch(list, /Program location/, "the program's location is for ⚙ Agent");
-  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+  assert.doesNotMatch(list, /Program location/, "the program's location is for Agent");
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready\. That is all this step needs: press Next\./);
+  assert.match(list, /Connected\. Nothing more to do here\./);
   $("wt-ai").fire("change", { target: { dataset: { pv: "toggle", id: "alpha" }, checked: false } });
   await settle();
   assert.ok(jh.calls.some(c => c.method === "PUT" && c.path === "/api/providers/alpha" && c.body.enabled === false));
@@ -415,6 +464,215 @@ test("step 6 reads the AI programs live: their state, a switch that can't turn o
   jh.calls = [];
   await press("wt-aicheck");
   assert.ok(jh.calls.some(c => c.path === "/api/providers" && c.query === "?refresh=1"));
+});
+
+// The Install and Sign in buttons themselves are tested in
+// panels-setup-buttons.test.mjs; here, that step 6 has them and follows them.
+const ALPHA = {
+  id: "alpha", displayName: "Alpha", status: "not_installed", enabled: true, installHint: "Run `get-alpha`.", models: [],
+  offered: true, canInstall: true, installFrom: "alpha.example", loginCommand: null, updateCommand: null
+};
+async function openAI(providers) {
+  jh.providers = providers;
+  jh.set("profile", { target_titles: ["analyst"] });
+  jh.set("setup", { v: 1, step: "ai" });
+  await walk.maybeOnboard({ recheck: true });
+  await settle();
+}
+const looks = () => jh.calls.filter(c => c.method === "GET" && c.path === "/api/providers").length;
+
+test("step 6 has the Install button, follows the job over the live feed, and ends at Ready", async () => {
+  await openAI([ALPHA, { ...ALPHA, id: "beta", displayName: "Beta" }]);
+  assert.match($("wt-ai").innerHTML, /data-pv="setup" data-do="install" data-id="alpha"/);
+  assert.doesNotMatch($("wt-ai").innerHTML, /Program location/);
+  assert.match($("wt-aisum").innerHTML, /^None is ready yet\. Press the button beside the one your plan is with, and do what its line says until it says Ready\.$/);
+  assert.doesNotMatch($("wt-aisum").innerHTML, /Check again|Install one/);
+
+  clickIn($("wt-ai"), { pv: "setup", do: "install", id: "alpha" });
+  assert.match($("wt-ai").innerHTML, /Starting…/, "at once");
+  await settle();
+  assert.deepEqual(jh.calls.filter(c => c.path === "/api/providers/alpha/setup").map(c => [c.method, c.body]), [["POST", { action: "install" }]]);
+  assert.match($("wt-ai").innerHTML, /Installing… this can take a few minutes\./);
+  assert.match($("wt-aisum").innerHTML, /^None is ready yet\. The line of the one you started says what happens now, and changes by itself\.$/);
+
+  // It ended well: the feed says so, and the row shows the next step.
+  jh.setup = {};
+  jh.providers[0] = { ...ALPHA, status: "auth_required", loginCommand: { command: "alpha", args: ["login"] } };
+  bus.emit("providers", { changed: "catalog" });
+  await settle();
+  assert.match($("wt-ai").innerHTML, /Installed, not connected yet[\s\S]*data-do="signin" data-id="alpha"/);
+
+  clickIn($("wt-ai"), { pv: "setup", do: "stop", id: "beta" });       // some other row; alpha is not touched
+  await settle();
+  jh.setup = { alpha: { action: "signin", state: "running", startedAt: "2026-12-24T10:00:00.000Z", url: "https://alpha.example/in", takesCode: true, message: "", detail: "" } };
+  bus.emit("providers", { changed: "setup", id: "alpha" });
+  await settle();
+  $("wt-ai").fire("toggle", { target: { dataset: { pv: "more", field: "page", id: "alpha" }, open: true } });
+  $("wt-ai").fire("input", { target: { dataset: { pv: "code", id: "alpha" }, value: "ab-12" } });
+  bus.emit("providers", { changed: "setup", id: "alpha" });
+  await settle();
+  assert.match($("wt-ai").innerHTML, /data-field="page" data-id="alpha" open>[\s\S]*data-pv="code" data-id="alpha" value="ab-12"/, "kept when it is drawn again");
+  clickIn($("wt-ai"), { pv: "sendcode", id: "alpha" });
+  await settle();
+  assert.deepEqual(jh.calls.find(c => c.path === "/api/providers/alpha/setup/code").body, { code: "ab-12" });
+
+  jh.setup = {};
+  jh.providers[0] = { ...ALPHA, status: "ready", models: [{ id: "a-1" }] };
+  bus.emit("providers", { changed: "catalog" });
+  await settle();
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+});
+
+test("step 6 stops listening to the live feed when it is left, whichever way", async () => {
+  const gone = async (name, leave) => {
+    await openAI([ALPHA]);
+    await walk.startWalkthrough({ step: "ai" });
+    await settle();
+    let before = looks();
+    bus.emit("providers", {});
+    await settle();
+    assert.equal(looks(), before + 1, `${name}: it listens while it is open`);
+    const removed = [];
+    const real = bus.bus.removeEventListener;
+    bus.bus.removeEventListener = function (type, ...rest) { removed.push(type); return real.call(this, type, ...rest); };
+    try { await leave(); } finally { delete bus.bus.removeEventListener; }
+    assert.ok(removed.includes("providers"), `${name}: the listener is taken away`);
+    before = looks();
+    bus.emit("providers", {});
+    await settle();
+    assert.equal(looks(), before, `${name}: and nothing is asked`);
+  };
+  await gone("Next", () => press("wt-next"));
+  await gone("Back", () => press("wt-back"));
+  await gone("Finish later", () => press("wt-later"));
+});
+
+test("step 6 looks again when the feed is back and when the page is shown again, and stops when it is left", async () => {
+  await openAI([ALPHA]);
+  jh.setup = { alpha: { action: "install", state: "running", startedAt: "2026-12-24T10:00:00.000Z", url: "", takesCode: false, message: "", detail: "" } };
+  bus.emit("providers", {});
+  await settle();
+  assert.match($("wt-ai").innerHTML, /Installing…/);
+  // The feed dropped; the install ended meanwhile, and nothing says so.
+  jh.setup = {};
+  jh.providers[0] = { ...ALPHA, status: "auth_required", loginCommand: { command: "alpha", args: ["login"] } };
+  bus.emit("feed-open");
+  await settle();
+  assert.match($("wt-ai").innerHTML, /data-do="signin" data-id="alpha"/);
+  jh.providers[0] = { ...ALPHA, status: "ready", models: [{ id: "a-1" }] };
+  const before = looks();
+  page.doc.hidden = true;
+  page.fireDoc("visibilitychange");
+  await settle();
+  assert.equal(looks(), before, "nothing is asked for a page nobody sees");
+  page.doc.hidden = false;
+  page.fireDoc("visibilitychange");
+  await settle();
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+  await press("wt-next");
+  const left = looks();
+  bus.emit("feed-open");
+  page.fireDoc("visibilitychange");
+  await settle();
+  assert.equal(looks(), left);
+  assert.deepEqual(page.doc.listeners.visibilitychange, [], "the listener is taken away");
+});
+
+test("step 6 looks again by itself after a check that ran out of time, a few times at most", async () => {
+  const slow = { ...ALPHA, installed: true, status: "error", timedOut: true, error: "Alpha did not answer within 10 s." };
+  await openAI([slow]);
+  assert.match($("wt-ai").innerHTML, /Couldn(?:&#39;|')t check yet/);
+  let before = looks();
+  mock.timers.tick(RELOOK_MS);
+  await settle();
+  assert.equal(looks(), before + 1);
+  jh.providers[0] = { ...ALPHA, status: "ready", models: [{ id: "a-1" }] };
+  mock.timers.tick(RELOOK_MS);
+  await settle();
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+  before = looks();
+  mock.timers.tick(10 * RELOOK_MS);
+  await settle();
+  assert.equal(looks(), before, "nothing more once it answered");
+
+  jh.providers[0] = slow;
+  await press("wt-aicheck");
+  before = looks();
+  for (let i = 0; i < 10; i++) { mock.timers.tick(RELOOK_MS); await settle(); }
+  const n = looks() - before;
+  assert.ok(n >= 2 && n <= 5, `${n} looks`);
+  // Pressed again: it starts over. Left: it stops.
+  await press("wt-aicheck");
+  await press("wt-next");
+  before = looks();
+  mock.timers.tick(RELOOK_MS);
+  await settle();
+  assert.equal(looks(), before);
+});
+
+test("step 6: a check that fails before anything could be read does not stay at Checking…", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { if (String(url).startsWith("/api/providers")) throw new TypeError("Failed to fetch"); return real(url, init); };
+  try {
+    await openAI([ALPHA]);
+    assert.match($("wt-ai").innerHTML, /Couldn't check the AI programs/);
+    await press("wt-aicheck");
+    assert.equal($("wt-aisum").textContent, "");
+  } finally { globalThis.fetch = real; }
+  bus.emit("feed-open");
+  await settle();
+  assert.match($("wt-aisum").innerHTML, /^None is ready yet\./);
+});
+
+test("step 6: a program that is connected and lists no models counts as connected, there and in the summary at the end", async () => {
+  await openAI([{ ...ALPHA, status: "no_models", authenticated: true, installed: true }]);
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+  await press("wt-next");
+  await press("wt-next");
+  assert.match(html(), /<dt>AI<\/dt><dd>Alpha<\/dd>/);
+});
+
+test("step 6: a start answered without a job (the program was there already) shows the fresh list", async () => {
+  await openAI([ALPHA]);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method !== "POST" || !String(url).endsWith("/setup")) return real(url, init);
+    jh.providers[0] = { ...ALPHA, status: "ready", models: [{ id: "a-1" }] };
+    return { ok: true, status: 200, json: async () => ({ ok: true, id: "alpha", setup: null }) };
+  };
+  try {
+    clickIn($("wt-ai"), { pv: "setup", do: "install", id: "alpha" });
+    assert.match($("wt-ai").innerHTML, /Starting…/);
+    await settle();
+  } finally { globalThis.fetch = real; }
+  assert.doesNotMatch($("wt-ai").innerHTML, /Starting…|pvmsg bad/);
+  assert.match($("wt-aisum").innerHTML, /<b>Alpha<\/b> is connected and ready/);
+});
+
+test("two events close together are one look and one more, not a pile", async () => {
+  await openAI([ALPHA]);
+  const before = looks();
+  for (let i = 0; i < 5; i++) bus.emit("providers", {});
+  await settle();
+  assert.equal(looks(), before + 2);
+});
+
+test("step 6 without a button reads as it did, and a program no longer offered is not listed", async () => {
+  await openAI([{ ...ALPHA, canInstall: false }, { ...ALPHA, id: "delta", displayName: "Delta", offered: false, canInstall: false }]);
+  assert.doesNotMatch($("wt-ai").innerHTML, /data-pv="setup"|Delta/);
+  assert.match($("wt-ai").innerHTML, /Install it, open it once and connect it to your plan/);
+  assert.match($("wt-aisum").innerHTML, /None is ready yet\. Each one below says what it needs; press Check again once it is done\./);
+});
+
+test("the texts that list the AI programs name the ones offered", async () => {
+  await openAI([ALPHA]);
+  // Which one is "the one your plan is with" is said by the plan's name.
+  assert.match(html(), /Claude Code for a Claude plan, OpenAI's Codex for a ChatGPT plan, Google's Antigravity for a Google AI plan\./);
+  assert.doesNotMatch(html(), /Gemini|open it once/);
+  const { helpModal } = await import("../web/js/modals.js");
+  helpModal();
+  assert.match(html(), /Claude Code, OpenAI's Codex or Google's Antigravity/);
+  assert.doesNotMatch(html(), /Gemini/);
 });
 
 test("the walk-through's own words: no real place in its placeholders, a label for every field", async () => {

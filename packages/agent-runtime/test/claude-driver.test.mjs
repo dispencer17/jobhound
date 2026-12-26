@@ -1106,6 +1106,16 @@ describe("the user's own Claude Code, when the SDK's bundled program is left out
     assert.equal(ClaudeDriver.installHint, claudeInstallHint(process.platform));
   });
 
+  it("names Claude Code's own installer for a host to run, but not when Job Hound's own SDK is what is missing", async () => {
+    assert.deepEqual(ClaudeDriver.installer, { win32: { url: "https://claude.ai/install.ps1", from: "claude.ai" } });
+    assert.equal(ClaudeDriver.signInTakesCode, true);
+    const reg = new ProviderRegistry({ drivers: [driverLooking(onlyHere())], configs: { claude: { loadSdk: async () => null } } });
+    const entry = await reg.inspectProvider("claude", { probeModels: false });
+    assert.equal(entry.installed, false);
+    assert.equal(entry.canInstall, false, "installing Claude Code would not help");
+    assert.equal(entry.updateCommand, null);
+  });
+
   // Read-only: finds the program on this machine, starts nothing, reads no
   // sign-in files. Skipped where no claude is installed.
   const own = locateBinary({ names: ["claude"], extraDirs: defaultCliDirs("claude") });
@@ -1173,6 +1183,10 @@ describe("the user's own Claude Code must be new enough for prompt isolation (ve
     assert.match(info.error, /2\.1\.200/);
     assert.match(info.error, /2\.1\.248 or newer/);
     assert.match(info.installHint, /claude update/);
+    // The program a terminal can start: npm's launcher, for a Node script.
+    assert.deepEqual(info.updateCommand, { command: old.shim, args: ["update"] });
+    const own = await driver.inspect({ sdk: fake, env: { CLAUDE_CONFIG_DIR: "C:/jh/claude" } });
+    assert.deepEqual(own.updateCommand, { command: old.shim, args: ["update"], env: { CLAUDE_CONFIG_DIR: "C:/jh/claude" } });
     await assert.rejects(driver.create({ sdk: fake }), err => err.kind === "not_installed" && /2\.1\.248/.test(err.message));
     assert.equal(fake.sessions.length, 0);
     // Through the registry it is a provider that cannot be used.
@@ -1199,6 +1213,7 @@ describe("the user's own Claude Code must be new enough for prompt isolation (ve
     assert.equal(info.installed, true);
     assert.equal(info.needsUpdate, false);
     assert.equal(info.binaryVersion, "2.1.248");
+    assert.equal(info.updateCommand, null);
     const adapter = await driver.create({ sdk: fake });
     await adapter.structured({ prompt: "p", schema: SCHEMA });
     await adapter.runAgent({ prompt: "p" });
@@ -1325,6 +1340,8 @@ describe("Claude adapter results and events", () => {
     assert.deepEqual(sdk.last.options.outputFormat, { type: "json_schema", schema: SCHEMA });
     assert.equal(sdk.last.options.systemPrompt, "be brief");
     assert.equal(sdk.last.options.maxTurns, 12);
+    await adapter.structured({ prompt: "p", schema: SCHEMA, webSearch: true });
+    assert.equal(sdk.last.options.maxTurns, 40, "research takes a turn for every search and page");
   });
 
   it("runAgent() streams text, thoughts and tool calls and returns the final text", async () => {

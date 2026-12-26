@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AgentRuntime } from "@job-hound/agent-runtime";
 import { createApp, portFrom, webRootFrom, BUNDLED_WEB_ROOT, DEFAULT_PORT } from "../../src/app.mjs";
 import { fakeAuth, fakeRuntime, request, openFeed, until, tempDir } from "./core-helpers.mjs";
+import { withSetup, setupProviders } from "../domain/provider-setup-fakes.mjs";
 import { sendOk } from "../../src/http/util.mjs";
 import { openDb, closeDb } from "../../src/core/db.mjs";
 import { createStore } from "../../src/core/store.mjs";
@@ -156,7 +157,7 @@ describe("createApp", () => {
     const { port } = await app.start();
     assert.equal((await request(port, "GET", "/api/health")).status, 200);
     assert.ok(logged.some(l => /scheduler: could not start: clock broke/.test(l)), logged.join("\n"));
-    assert.ok(logged.some(l => /phone access could not be set up: no network/.test(l)));
+    assert.ok(logged.some(l => /access from phones and other computers could not be set up: no network/.test(l)));
     await app.stop();
   });
 
@@ -352,6 +353,46 @@ describe("the providers setting", () => {
   });
 });
 
+describe("an install or sign-in under way", () => {
+  const settingUp = () => { const providers = setupProviders(); return withSetup(fakeRuntime(providers), providers); };
+  const begin = (port, id, action) => request(port, "POST", `/api/providers/${id}/setup`, { json: { action } });
+
+  test("stop() stops it and waits for its program to end; the next start knows nothing of it", async () => {
+    const dataDir = newDir();
+    const runtime = settingUp();
+    const first = await make({ runtime }, dataDir);
+    const { port } = await first.app.start();
+    assert.equal((await begin(port, "alpha", "install")).status, 202);
+    const [call] = runtime.setups;
+    call.deaf = true;
+    let stopped = false;
+    const stopping = first.app.stop().then(() => { stopped = true; });
+    await until(() => call.signal.aborted, "the job to be stopped");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(stopped, false, "its program is still ending");
+    call.finish({ reason: "cancelled" });
+    await stopping;
+    assert.deepEqual(first.logged.filter(l => /alpha|setup|did not close/i.test(l)), []);
+
+    const second = await make({ runtime: settingUp() }, dataDir);
+    const again = await second.app.start();
+    assert.deepEqual((await request(again.port, "GET", "/api/providers")).json.setup, {});
+    await second.app.stop();
+  });
+
+  test("a providers setting that changes any other way (an import, a restore) stops it too", async () => {
+    const runtime = settingUp();
+    const { app } = await make({ runtime });
+    const { port } = await app.start();
+    await begin(port, "alpha", "install");
+    await begin(port, "beta", "signin");
+    app.ctx.store.setSetting("providers", { alpha: { enabled: false } });
+    assert.deepEqual(runtime.setups.map(c => c.signal.aborted), [true, false]);
+    await app.stop();
+    assert.equal(runtime.setups[1].signal.aborted, true);
+  });
+});
+
 describe("tasks across a restart", () => {
   test("a task stopped mid-way is reported as interrupted by the next start", async () => {
     const dataDir = newDir();
@@ -398,7 +439,7 @@ describe("the data folder's key", () => {
   const SECRET = "3a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50515253545556575859";
   // The real auth: these tests leave opts.auth out, as index.mjs does.
   const real = (overrides = {}, dataDir) => make({ auth: undefined, ...overrides }, dataDir);
-  const LINE = /paired phone\(s\) must be paired again: Job Hound made a new key for this data folder\./;
+  const LINE = /paired device\(s\) must be paired again: Job Hound made a new key for this data folder\./;
 
   function addDevice(dataDir, id) {
     const db = openDb(path.join(dataDir, "job-hound.db"));
@@ -470,7 +511,7 @@ describe("the data folder's key", () => {
     }
     const first = await real({}, dataDir);
     assert.equal(first.app.ctx.localKey.made, "new");
-    assert.deepEqual(first.logged.filter(l => LINE.test(l)), ["1 paired phone(s) must be paired again: Job Hound made a new key for this data folder."]);
+    assert.deepEqual(first.logged.filter(l => LINE.test(l)), ["1 paired device(s) must be paired again: Job Hound made a new key for this data folder."]);
     await first.app.stop();
     assert.deepEqual(devicesOf(dataDir), [{ id: "dev-a", revoked: true }, { id: "dev-b", revoked: true }]);
 
@@ -485,7 +526,7 @@ describe("the data folder's key", () => {
     // The owner deletes the key file: every browser and phone starts again.
     fs.rmSync(path.join(dataDir, KEY_FILE));
     const third = await real({}, dataDir);
-    assert.ok(third.logged.some(l => l === "1 paired phone(s) must be paired again: Job Hound made a new key for this data folder."), third.logged.join("\n"));
+    assert.ok(third.logged.some(l => l === "1 paired device(s) must be paired again: Job Hound made a new key for this data folder."), third.logged.join("\n"));
     await third.app.stop();
     assert.equal(devicesOf(dataDir).find(d => d.id === "dev-c").revoked, true);
   });

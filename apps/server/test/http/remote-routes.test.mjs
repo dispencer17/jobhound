@@ -78,6 +78,22 @@ async function rig(t, { remote: givenRemote } = {}) {
   return { ...h, ctx, remote, port, local, locked, disguised, phone, pair, unhandled };
 }
 
+test("no sentence calls every paired device a phone, or names the section by its old name", async () => {
+  // Read from the source, outside comments: the sentences for people are
+  // spread over several files, and some are shown only when something fails.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const src = new URL("../../src/", import.meta.url);
+  const OLD = /phone access|pair a phone|pair(?:ing is for)? phones\b(?! and)|paired phone|phone paired|from a phone\b|no phone can|a phone can\b|for a phone\b/i;
+  const hits = [];
+  for (const file of readdirSync(src, { recursive: true }).map(String).filter(f => /\.(mjs|html)$/.test(f))) {
+    readFileSync(new URL(file.replaceAll("\\", "/"), src), "utf8").split("\n").forEach((line, i) => {
+      const code = /^\s*(--|\/\/|\*|\/\*)/.test(line) ? "" : line.replace(/(^|\s)\/\/.*$/, "$1");
+      if (OLD.test(code)) hits.push(`${file}:${i + 1} ${code.trim().slice(0, 100)}`);
+    });
+  }
+  assert.deepEqual(hits, [], hits.join("\n"));
+});
+
 describe("POST /api/pair/start", () => {
   test("from this computer: a code, when it expires, a link per reachable address and a QR code of the first", async t => {
     const r = await rig(t);
@@ -123,10 +139,10 @@ describe("POST /api/pair/start", () => {
     assert.match(off.code, /^\d{6}$/);
     assert.deepEqual(off.urls, []);
     assert.equal(off.qrSvg, "");
-    assert.match(off.message, /Phone access is off/);
+    assert.match(off.message, /this is switched off/);
 
     r.store.setSetting("remote", { enabled: true });
-    r.remote.problem = "Phone access is on, but Tailscale isn't running on this computer, so no phone can connect yet.";
+    r.remote.problem = "This is switched on, but Tailscale isn't running on this computer, so no phone or other computer can connect yet.";
     const stuck = (await r.local("POST", "/api/pair/start")).json;
     assert.deepEqual(stuck.urls, []);
     assert.equal(stuck.qrSvg, "");
@@ -145,7 +161,7 @@ describe("POST /api/pair/start", () => {
     for (const res of [await r.phone("POST", "/api/pair/start", { cookie: paired.cookie }), await r.phone("POST", "/api/pair/start")]) {
       assert.equal(res.status, 403);
       assert.equal(res.json.ok, false);
-      assert.match(res.json.error, /from the computer that runs Job Hound/);
+      assert.match(res.json.error, /on the computer that runs Job Hound/);
       assert.equal(res.json.code, undefined);
     }
   });
@@ -190,7 +206,7 @@ describe("POST /api/pair/claim", () => {
     const res = await r.phone("POST", "/api/pair/claim", { host: "my-pc.tail1234.ts.net", headers: { "X-Forwarded-Proto": "https" }, body: { code } });
     assert.equal(res.status, 200);
     assert.match(res.headers["set-cookie"][0], /; Max-Age=31536000; Secure$/);
-    assert.equal(res.json.device.name, "Phone");
+    assert.equal(res.json.device.name, "Device");
   });
 
   test("a wrong code → 403 with a sentence and no cookie; five wrong → 429 and the code is dead", async t => {
@@ -240,7 +256,7 @@ describe("POST /api/pair/claim", () => {
     // A phone cookie is worth nothing from this computer, so claiming here
     // would only let another account learn when a code waits, and spend its guesses.
     const r = await rig(t);
-    const REFUSED = "Pairing is for phones. On this computer, open Job Hound from the Job Hound app or with npm run open.";
+    const REFUSED = "Pairing is for phones and other computers. On this computer, open Job Hound from the Job Hound app or with npm run open.";
     const answers = [];
     for (const who of ["local", "locked"]) {
       // No code waiting.
@@ -269,8 +285,8 @@ describe("POST /api/pair/claim", () => {
     // send one header to look like a phone, learn when a code waits and
     // spend its guesses.
     const r = await rig(t);
-    const REFUSED = "Pairing is for phones. On this computer, open Job Hound from the Job Hound app or with npm run open.";
-    const PROXIED = /^Job Hound doesn't pair phones through a proxy on this computer/;
+    const REFUSED = "Pairing is for phones and other computers. On this computer, open Job Hound from the Job Hound app or with npm run open.";
+    const PROXIED = /^Job Hound doesn't pair devices through a proxy on this computer/;
     const disguises = [
       { headers: { "X-Forwarded-For": "100.64.0.9" }, proxied: true },
       { headers: { "X-Real-IP": "192.0.2.4" }, proxied: true },
@@ -389,7 +405,7 @@ describe("GET and PUT /api/remote", () => {
     for (const opts of [{ cookie: paired.cookie }, {}]) {
       const res = await r.phone("PUT", "/api/remote", { ...opts, body: { enabled: true, bind: "lan" } });
       assert.equal(res.status, 403);
-      assert.match(res.json.error, /from the computer that runs Job Hound/);
+      assert.match(res.json.error, /on the computer that runs Job Hound/);
     }
     assert.deepEqual(r.store.getSetting("remote"), { enabled: true, bind: "tailscale" });
     assert.equal(r.remote.applied, 0);

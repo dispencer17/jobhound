@@ -16,7 +16,8 @@
 import { reviewJobs, decideReview, setReviewFeedback, getJob, REVIEW_REASONS, ui, saveUI } from "./state.js";
 import { updateSetting } from "./api.js";
 import { modal, closeModal } from "./modals.js";
-import { esc, fmtDate, emit, inTurn } from "./util.js";
+import { esc, fmtDate, emit, inTurn, leave } from "./util.js";
+import { salaryShort } from "./render.js";
 import { offerProfileUpdate } from "./profile.js";
 import { agentInboxItems, agentInboxRow } from "./applyui.js";
 import { cleanupNudge, snoozeNudge, openCleanup } from "./cleanup.js";
@@ -106,37 +107,33 @@ export async function logDecision(entry) {
 // ---------- rendering ----------
 function reasonLine(r) {
   const label = REVIEW_REASONS[r.code] || "Needs a look";
-  const detail = r.detail ? ` — ${esc(r.detail)}` : "";
+  const detail = r.detail ? `: ${esc(r.detail)}` : "";
   const src = r.src ? ` <a href="${esc(r.src)}" target="_blank" rel="noopener" title="Source">↗</a>` : "";
-  return `<li><b>${esc(label)}</b>${detail}${src}</li>`;
+  return `${esc(label)}${detail}${src}`;
 }
 
 function feedbackLine(j) {
   const f = j.review?.feedback;
   if (!f || (!f.tags.length && !f.note)) return "";
   const bits = [...f.tags.map(t => FEEDBACK_LABEL[t] || t), f.note].filter(Boolean);
-  return `<div class="revfb" title="Sent to your agent${f.at ? " " + esc(fmtDate(f.at)) : ""}">💬 You told the agent: ${esc(bits.join(" · "))}</div>`;
+  return `<div class="revfb" title="Sent to your agent${f.at ? " " + esc(fmtDate(f.at)) : ""}">You told the agent: ${esc(bits.join(" · "))}</div>`;
 }
 
 function rowHTML(j) {
-  const reasons = (j.review?.reasons || []);
-  const since = j.review?.since ? `flagged ${esc(fmtDate(j.review.since))}` : "";
-  const fit = j.scores?.rolefit != null ? `match ${j.scores.rolefit}/10` : "";
-  const meta = [j.loc, j.salary, fit, since].filter(Boolean).map(esc).join(" · ");
+  const meta = [j.company, j.loc, salaryShort(j.salary)].filter(Boolean).map(esc).join(" · ");
+  const reasons = j.review?.reasons || [];
   return `
   <div class="revrow" data-id="${esc(j.id)}">
     <div class="revmain">
-      <div class="revrole">${esc(j.role)}
-        ${j.source === "agent" ? '<span class="pill agent" title="Found by your agent">🤖</span>' : ""}</div>
-      <div class="revco">${esc(j.company)} · <span class="revmeta">${meta}</span></div>
-      <ul class="revreasons">${reasons.length ? reasons.map(reasonLine).join("") : "<li>Needs a look</li>"}</ul>
+      <div class="revrole">${j.link ? `<a href="${esc(j.link)}" target="_blank" rel="noopener">${esc(j.role)} ↗</a>` : esc(j.role)}</div>
+      <div class="revco">${meta}</div>
+      <div class="revreasons">${reasons.length ? reasons.map(reasonLine).join("<br>") : "Needs a look"}</div>
       ${feedbackLine(j)}
     </div>
     <div class="revactions">
-      ${j.link ? `<a class="btn tiny" href="${esc(j.link)}" target="_blank" rel="noopener">Open&nbsp;↗</a>` : ""}
-      <button class="btn tiny primary" data-action="rev-accept" title="Track this role — it moves into your active list">Keep&nbsp;it</button>
-      <button class="btn tiny ghost" data-action="rev-dismiss" title="Not interested — moves to deprecated, and the agent won't raise it again">Not&nbsp;for&nbsp;me</button>
-      <button class="btn tiny ghost" data-action="rev-feedback" title="Leave it here for now, but tell the agent something about it">💬&nbsp;Tell&nbsp;agent</button>
+      <button class="btn tiny ghost" data-action="rev-feedback">Add note</button>
+      <button class="btn tiny" data-action="rev-dismiss">Not for me</button>
+      <button class="btn tiny" data-action="rev-accept">Keep</button>
     </div>
   </div>`;
 }
@@ -168,26 +165,17 @@ export function renderReview() {
     saveUI();
   }
   const open = ui.inboxOpen !== false;
-  const parts = [agent.length ? `${agent.length} from your agent` : "", nudge ? "cleanup suggestion" : "", jobs.length ? `${jobs.length} role${jobs.length === 1 ? "" : "s"} to decide` : ""].filter(Boolean);
   wrap.dataset.keys = JSON.stringify(keys);
   wrap.innerHTML = `
-    <div class="review ${open ? "open" : ""}">
-      <div class="revhead" data-action="inbox-toggle" role="button" tabindex="0" aria-expanded="${open}">
-        <span class="chev" aria-hidden="true">▶</span>
-        <h2>Needs your input <span class="revcount">${agent.length + jobs.length + (nudge ? 1 : 0)}</span></h2>
-        <span class="revsum">${esc(parts.join(" · "))}</span>
-      </div>
-      <div class="revbody">
-        ${agent.length ? `<div class="revgroup"><h3 class="revgh">From your agent</h3>
-          <div class="revlist">${agent.map(agentInboxRow).join("")}</div></div>` : ""}
-        ${nudge ? `<div class="revgroup"><div class="revrow agrow">
-          <div class="revmain"><div class="revrole">🧹 ${nudge.count} roles look stale</div>
-            <div class="agwhat">Not opened in weeks, low match, past a deadline, or a posting that's gone quiet.</div></div>
-          <div class="revactions"><button class="btn tiny primary" data-action="cleanup-open">Review</button>
-            <button class="btn tiny ghost" data-action="cleanup-snooze">Not now</button></div></div></div>` : ""}
-        ${jobs.length ? `<div class="revgroup"><h3 class="revgh">Roles your agent couldn't decide on</h3>
-          <p class="revhint"><b>Keep it</b> adds the role to your list; <b>Not for me</b> files it away for good. You'll get a quick chance to say why — that's what teaches your agent. <b>💬 Tell agent</b> sends a note without deciding.</p>
-          <div class="revlist">${jobs.map(rowHTML).join("")}</div></div>` : ""}
+    <div class="lane needs ${open ? "open" : ""}">
+      <div class="lanehead revhead" data-action="inbox-toggle" role="button" tabindex="0" aria-expanded="${open}">
+        <span class="chev" aria-hidden="true"></span><h2>Needs your input <span class="lanecount">${total}</span></h2></div>
+      <div class="lanebody">
+        ${agent.map(agentInboxRow).join("")}
+        ${jobs.map(rowHTML).join("")}
+        ${nudge ? `<div class="revrow"><div class="revmain"><div class="revrole">${nudge.count} roles look stale</div></div>
+          <div class="revactions"><button class="btn tiny ghost" data-action="cleanup-snooze">Not now</button>
+            <button class="btn tiny" data-action="cleanup-open">Review</button></div></div>` : ""}
       </div>
     </div>`;
 }
@@ -217,7 +205,7 @@ async function decide(id, decision) {
   const job = getJob(id);
   const entry = decideReview(id, decision, "");
   if (!entry) return;
-  emit("review-changed");          // app.js → renderAll(): row gone now
+  leave(document.querySelector(`.revrow[data-id="${CSS.escape(id)}"]`), () => emit("review-changed"));
   const logged = logDecision(entry);
   // The decision cleared the reasons on the job, so the dialog is told which
   // ones the agent gave (the entry was built before the decision).
@@ -238,22 +226,20 @@ export function feedbackModal(job, decision, after, askedCodes = null) {
   const kind = decision === "accepted" || decision === "dismissed" ? decision : "none";
   const choices = FEEDBACK_CHOICES[kind];
   const prior = job.review?.feedback || { tags: [], note: "" };
-  const heading = kind === "accepted" ? "Kept — why was the agent wrong to hesitate?"
-    : kind === "dismissed" ? "Not for you — what should have ruled it out?"
-    : "Tell your agent about this role";
+  const heading = kind === "accepted" ? "Why did you keep it?"
+    : kind === "dismissed" ? "What ruled it out?"
+    : "Note for your agent";
   const asked = (askedCodes || (job.review?.reasons || []).map(r => r.code)).map(c => REVIEW_REASONS[c] || c);
   let done = false;
   const finish = () => { if (done) return; done = true; closeModal(); if (after) after(); };
 
   modal(`<h2>${esc(heading)}</h2>
-    <p class="hint"><b>${esc(job.company)}</b> — ${esc(job.role)}${asked.length ? `<br>The agent hesitated because: ${esc(asked.join("; "))}.` : ""}</p>
-    <p>Optional, but this is exactly what teaches your agent. Tick anything that applies, add a line if you can — it reads these before its next run.</p>
+    <p class="hint">${esc(job.role)}, ${esc(job.company)}${asked.length ? `<br>Why it asked: ${esc(asked.join("; "))}` : ""}</p>
     <div class="fbchips" role="group" aria-label="Reasons">
       ${choices.map(([code, label]) => `<button type="button" class="fbchip${prior.tags.includes(code) ? " on" : ""}" data-tag="${code}" aria-pressed="${prior.tags.includes(code)}">${esc(label)}</button>`).join("")}
     </div>
-    <label class="noteslabel" for="fbNote">In your own words</label>
+    <label class="noteslabel" for="fbNote">Note</label>
     <textarea class="edit" id="fbNote" rows="3" maxlength="600" placeholder="${esc(FEEDBACK_HINT[kind])}">${esc(prior.note)}</textarea>
-    <p class="hint">Concrete beats general — a skill, a number, a place. Your agent reads this before its next run.</p>
     <div class="modalactions">
       <button class="btn ghost" id="fbSkip">${kind === "none" ? "Cancel" : "Skip"}</button>
       <button class="btn primary" id="fbSend">Send to agent</button>
@@ -314,9 +300,9 @@ export function initReview() {
 // future run. This button writes to it.
 export function flagFieldModal(job) {
   const fields = ["salary", "role", "loc", "level", "link", "itar", "other"];
-  modal(`<h2>Flag something wrong</h2>
-    <p>Tell your agent a detail looks incorrect. It re-checks that field against the employer's posting on its next run and either fixes it or explains why the current value stands.</p>
-    <p class="hint"><b>${esc(job.company)}</b> — ${esc(job.role)}</p>
+  modal(`<h2>Report an error</h2>
+    <p>The agent checks it against the posting on its next run.</p>
+    <p class="hint">${esc(job.role)}, ${esc(job.company)}</p>
     <label class="noteslabel">Which detail?</label>
     <select class="edit" id="flagField">${fields.map(f => `<option value="${f}">${f}</option>`).join("")}</select>
     <label class="noteslabel">What's wrong with it?</label>

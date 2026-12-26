@@ -1,4 +1,4 @@
-// agent.js — the ⚙ Agent panel's logic, without a browser:
+// agent.js — the Agent panel's logic, without a browser:
 //   · Run now joins the search already running instead of starting a second
 //   · the agent setting is merged into the freshest row (the search stamps
 //     last_run meanwhile); no row means OFF, and a row made here starts OFF
@@ -244,10 +244,10 @@ test("a panel that couldn't load says why: a phone is offered the pairing link, 
   const locked = agent.loadFailedHTML(Object.assign(new Error(LOCKED), { status: 401, locked: true }));
   assert.match(locked, /Couldn't load agent settings\./);
   assert.match(locked, /This window isn't let in to Job Hound any more\. Tap “This window isn't let in” at the top to open it again, or open Job Hound with npm run open, then try again\./);
-  assert.doesNotMatch(locked, /href=|Pair this phone/);
+  assert.doesNotMatch(locked, /href=|Pair this device/);
   const unpaired = agent.loadFailedHTML(Object.assign(new Error("This device is not paired with Job Hound yet."), { status: 401, needsPairing: true }));
   assert.match(unpaired, /This device is not paired with Job Hound yet\./);
-  assert.match(unpaired, /<a href="\/pair">Pair this phone<\/a>/);
+  assert.match(unpaired, /<a href="\/pair">Pair this device<\/a>/);
   const other = agent.loadFailedHTML(new Error("Something <broke>."));
   assert.match(other, /Something &lt;broke&gt;\./);
   assert.doesNotMatch(other, /href=/);
@@ -299,7 +299,7 @@ test("a section that fails to load, build or wire costs one sentence, not the pa
   assert.match(phone.html, /id="ph-x"/);
   const slot = { innerHTML: phone.html };
   agent.wireSections(sections, { querySelector: sel => (sel === '[data-agsec="phone"]' ? slot : null) });
-  assert.match(slot.innerHTML, /Phone access/);
+  assert.match(slot.innerHTML, /Phones and other computers/);
   assert.match(slot.innerHTML, /couldn't be shown/);
   // the real files, when their owner has written them, are mounted the same way
   const real = await agent.loadSections();
@@ -309,11 +309,11 @@ test("a section that fails to load, build or wire costs one sentence, not the pa
 test("the panel: new sections in their places, the browser choice, no day or time, and recent runs with the new counters", () => {
   const sections = [
     { key: "providers", title: "AI providers & models", html: "<div id=\"pv-root\">P</div>", wire: null },
-    { key: "phone", title: "Phone access", html: "<div id=\"ph-root\">F</div>", wire: null }
+    { key: "phone", title: "Phones and other computers", html: "<div id=\"ph-root\">F</div>", wire: null }
   ];
   const html = agent.panelHTML({}, true, agent.normAgent(null), { runs: [{ date: "2026-12-08", added: 2, deprecated: 1, verified: 5, to_review: 1, resurrected: 3, review_deferred: 4, notes: "n" }] },
     [{ name: "Resume.docx", path: "Resume.docx", size: 20480 }], sections);
-  assert.match(html, /Automatic search is <span class="bad">OFF<\/span>/);
+  assert.match(html, /id="agEnabled" aria-label="Scheduled search" >/, "off until switched on");
   assert.doesNotMatch(html, /id="agDay"|id="agTime"|type="time"|Save schedule/);
   assert.match(html, /<option value="biweekly" >Every two weeks<\/option>/);
   assert.match(html, /A search starts when one is due and Job Hound is running on your computer\./);
@@ -322,17 +322,17 @@ test("the panel: new sections in their places, the browser choice, no day or tim
   assert.match(html, /3 restored/);
   assert.match(html, /4 held back/);
   assert.match(html, /20 KB/);
-  const iRuns = html.indexOf("Recent runs"), iProv = html.indexOf('id="pv-root"'), iAdv = html.indexOf("Advanced"), iPhone = html.indexOf('id="ph-root"');
-  assert.ok(iRuns < iProv && iProv < iAdv && iAdv < iPhone, "Providers after the search, Phone access last");
+  const iRuns = html.indexOf("Recent runs"), iProv = html.indexOf('id="pv-root"'), iAdv = html.indexOf("agadv"), iPhone = html.indexOf('id="ph-root"');
+  assert.ok(iRuns < iProv && iProv < iAdv && iAdv < iPhone, "Providers after the search, Phones and other computers last");
   assert.doesNotMatch(html, /bridge|npm|sign in|Claude plan|Supabase/i);
 });
 
 test("the panel opens Setup, right under the status line; the starter profile assumes no citizenship or clearance", () => {
   const html = agent.panelHTML({}, true, agent.normAgent(null), { runs: [] }, [], []);
   assert.match(html, /<h3>Setup<\/h3>/);
-  assert.match(html, /<button class="btn" id="agSetup" type="button">Open setup…<\/button>/);
-  const iStatus = html.indexOf('id="agStatus"'), iSetup = html.indexOf('id="agSetup"'), iApply = html.indexOf("Applying for you");
-  assert.ok(iStatus < iSetup && iSetup < iApply, "Setup sits between the status line and Applying for you");
+  assert.match(html, /<button class="btn" id="agSetup" type="button">Open setup<\/button>/);
+  const iStatus = html.indexOf('id="agStatus"'), iSetup = html.indexOf('id="agSetup"'), iApply = html.indexOf("<h3>Applying</h3>");
+  assert.ok(iStatus < iSetup && iSetup < iApply, "Setup sits between the status line and Applying");
   assert.doesNotMatch(html, /us_person|itar_eligible|clearance/, "the starter template shown for an empty profile asks nothing it hasn't asked");
 });
 

@@ -98,10 +98,10 @@ test("every element the shell's own modules look up at start-up is in index.html
   const ids = lookups().filter(l => l.file === "js/app.js").map(l => l.id);
   for (const id of ["verline", "verfoot", "updatemsg", "updatetoast", "updatebtn"]) assert.ok(ids.includes(id), `app.js no longer looks up #${id}`);
   // initEvents() wires these on load, unguarded.
-  const boot = ["search", "cards", "tableWrap", "fCompany", "fStatus", "sort", "wbtn", "wpanel", "addbtn", "agentbtn",
-    "cleanupbtn", "promptbtn", "helpbtn", "moremenu", "kpis", "reviewwrap", "sortDir", "viewToggle", "expandToggle",
-    "editScores", "jobTable", "importbtn", "exportbtn", "resetbtn", "wgrid", "comparebtn", "deprecatedwrap", "overlay",
-    "syncchip", "savechip", "modalbox", "emptystate", "lastedited"];
+  const boot = ["search", "cards", "mapWrap", "mapToggle", "fStatus", "sort", "wbtn", "wpanel", "addbtn", "agentbtn",
+    "cleanupbtn", "signalsbtn", "peoplebtn", "nopeoplebtn", "profilebtn", "promptbtn", "helpbtn", "moremenu", "reviewwrap", "sortDir", "expandToggle",
+    "importbtn", "exportbtn", "resetbtn", "wgrid", "comparebtn", "deprecatedwrap", "overlay",
+    "syncchip", "modalbox", "emptystate", "lastedited"];
   const missing = [...ids, ...boot].filter(id => !pageIds.includes(id));
   assert.deepEqual(missing, []);
 });
@@ -141,8 +141,8 @@ test("the service worker is registered on any secure page (http://localhost too)
 // ---------- css ----------
 const css = read("css/app.css");
 
-test("the status chip has a style for every state sync.js sets, and the login styles are gone", () => {
-  for (const kind of ["synced", "syncing", "offline", "error", "unpaired", "off"]) {
+test("the status chip has a style for every state that needs the user, and the login styles are gone", () => {
+  for (const kind of ["offline", "error", "unpaired", "locked"]) {
     assert.match(css, new RegExp(`\\.syncchip\\[data-kind=${kind}\\]`), `no style for data-kind=${kind}`);
   }
   assert.ok(!/#loginoverlay|#loginerr|\.loginlogo|#loginform/.test(css), "login styles left in app.css");
@@ -158,10 +158,11 @@ function chipKinds(sync) {
   ])];
 }
 
-test("every data-kind sync.js sets on the chip is styled", () => {
+test("every data-kind sync.js sets on the chip is styled, except the quiet ones", () => {
   const kinds = chipKinds(read("js/sync.js"));
   assert.ok(kinds.length >= 3, `found only [${kinds}] in sync.js — has the chip code changed shape?`);
-  const unstyled = kinds.filter(k => !new RegExp(`\\.syncchip\\[data-kind=${k}\\]`).test(css));
+  const quiet = ["synced", "syncing", "off"];   // nothing to do: the plain dim text
+  const unstyled = kinds.filter(k => !quiet.includes(k) && !new RegExp(`\\.syncchip\\[data-kind=${k}\\]`).test(css));
   assert.deepEqual(unstyled, [], `sync.js sets data-kind ${unstyled.join(", ")} but app.css has no style for it`);
 });
 

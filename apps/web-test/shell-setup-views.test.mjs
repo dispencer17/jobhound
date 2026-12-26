@@ -1,8 +1,8 @@
 // What the user sees follows the setup (js/render.js, js/events.js): the
 // sort menu, the Priorities sliders, a role's factor rows and location
-// detail, the compare table and the methodology are all built from the
+// detail and the compare table are all built from the
 // active factors, and a role with nothing scored says "Not scored yet"
-// instead of a red 0. One version in the header, the build in the footer.
+// instead of a red 0. One version and one build, both in the footer.
 // Run: node --test "apps/web-test/shell-*.test.mjs"
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
@@ -27,6 +27,7 @@ globalThis.document = {
   getElementById: $, addEventListener() {}, hidden: false, activeElement: null,
   querySelector: () => null, querySelectorAll: () => []
 };
+globalThis.cancelAnimationFrame = () => {};
 globalThis.fetch = async () => { throw new TypeError("no network in tests"); };
 
 const setup = await import("../web/js/setup-store.js");
@@ -50,17 +51,17 @@ beforeEach(() => {
   $("sort").value = "match";
 });
 
-test("the sort menu lists the active factors, in their order, between the fixed sorts", () => {
+test("the sort menu lists the active factors, in their order, after the fixed sorts", () => {
   render.renderSortOptions();
-  assert.deepEqual(options(), ["match", "salary", "comp", "rolefit", "raise", "springboard", "startup", "mobility",
-    "affordability", "schools", "airport", "wlb", "turnover", "pace", "company", "role", "location", "status", "deadline", "added"]);
-  assert.match($("sort").innerHTML, /<option value="schools">Sort: Schools<\/option>/);
+  assert.deepEqual(options(), ["match", "deadline", "added", "salary", "status", "company", "role", "location",
+    "comp", "rolefit", "raise", "springboard", "startup", "mobility", "affordability", "schools", "airport", "wlb", "turnover", "pace"]);
+  assert.match($("sort").innerHTML, /<option value="schools">Schools<\/option>/);
   $("sort").value = "airport";
   useSetup({ off: ["airport"], custom: [GYM, COMMUTE] });
   render.renderSortOptions();
   assert.ok(!options().includes("airport"));
   assert.ok(options().includes("gym") && options().includes("commute"));
-  assert.match($("sort").innerHTML, /<option value="gym">Sort: Climbing gym<\/option>/);
+  assert.match($("sort").innerHTML, /<option value="gym">Climbing gym<\/option>/);
   assert.equal($("sort").value, "match", "a sort whose factor was switched off falls back to Best match");
   $("sort").value = "gym";
   render.renderSortOptions();
@@ -76,23 +77,17 @@ test("a role with nothing scored says 'Not scored yet', in a neutral colour, and
   render.renderCards();
   const cards = $("cards").innerHTML;
   const blank = cards.slice(cards.indexOf(`data-id="${none.id}"`));
-  const scoreblock = blank.slice(blank.indexOf("scoreblock"), blank.indexOf("cmp"));
-  assert.match(scoreblock, /Not scored yet/);
-  assert.match(scoreblock, />—</);
-  assert.doesNotMatch(scoreblock, /var\(--poor\)/);
-  assert.doesNotMatch(scoreblock, /\/100/);
+  const cell = blank.slice(blank.indexOf('class="match'), blank.indexOf('class="chev'));
+  assert.match(cell, /class="match unscored"/);
+  assert.match(cell, /Not scored yet/);
+  assert.match(cell, />—</);
+  assert.doesNotMatch(cell, />0</);
   assert.deepEqual(render.shownIds(), [high.id, low.id, none.id]);
   st.ui.sortDir = "asc";
   assert.deepEqual(render.shownIds(), [low.id, high.id, none.id]);
   $("sort").value = "comp";
   st.ui.sortDir = "asc";
   assert.deepEqual(render.shownIds(), [low.id, high.id, none.id], "a factor sort puts a role without that score last too");
-
-  st.ui.view = "table";
-  render.renderCards();
-  const row = $("tbody").innerHTML.split("<tr").find(r => r.includes(`data-id="${none.id}"`) && r.includes("scorecell"));
-  assert.match(row, /Not scored yet/);
-  assert.doesNotMatch(row, /var\(--poor\)/);
 });
 
 // After Clear (every weight 0) nothing counts in the match, but the role does
@@ -104,32 +99,16 @@ test("a role with scores whose factors are all weighted 0 says nothing is weight
   st.ui.view = "cards";
   render.renderCards();
   const cards = $("cards").innerHTML;
-  const block = cards.slice(cards.indexOf(`data-id="${j.id}"`)).split("cmp")[0];
-  assert.match(block, /scoreblock unscored/);
+  const block = cards.slice(cards.indexOf(`data-id="${j.id}"`)).split('class="chev')[0];
+  assert.match(block, /class="match unscored"/);
   assert.match(block, /Nothing weighted/);
   assert.doesNotMatch(block, /Not scored yet/);
-  st.ui.view = "table";
-  render.renderCards();
-  const row = $("tbody").innerHTML.split("<tr").find(r => r.includes(`data-id="${j.id}"`) && r.includes("scorecell"));
-  assert.match(row, /Nothing weighted/);
-  assert.match(row, /title="[^"]*weighted 0[^"]*Priorities/);
+  assert.match(block, /title="[^"]*weighted 0[^"]*Priorities/);
 });
 
-test("the stylesheet gives an unscored role's dash and words the neutral colour", () => {
+test("the stylesheet gives an unscored role's dash the neutral colour", () => {
   const css = readFileSync(new URL("../web/css/app.css", import.meta.url), "utf8");
-  assert.match(css, /\.scoreblock\.unscored \.sv\{[^}]*color:var\(--muted2\)/);
-  assert.match(css, /\.scorecell\.unscored \.scorenum\{[^}]*color:var\(--muted2\)/);
-});
-
-test("Top match counts only scored roles; with none it shows a dash and no role", () => {
-  st.addJob({ company: "Blank Co", role: "Unscored" });
-  render.renderKPIs();
-  assert.doesNotMatch($("kpis").innerHTML, /Top match ·/);
-  assert.match($("kpis").innerHTML, /–/);
-  st.addJob({ company: "Scored Co", role: "Analyst", scores: { rolefit: 6 } });
-  render.renderKPIs();
-  assert.match($("kpis").innerHTML, />60<\/div>/);
-  assert.match($("kpis").innerHTML, /Analyst — Scored Co/);
+  assert.match(css, /\.match\.unscored\{[^}]*color:var\(--text-2\)/);
 });
 
 test("compare shows a dash for a role not scored yet, and rows for the active factors only", () => {
@@ -150,14 +129,14 @@ test("a role's location detail follows the setup: housing by bedroom count, the 
   useSetup({ off: ["airport"], custom: [GYM], housing: { bedrooms: 2, tenure: "rent" } });
   const j = st.normalizeJob({ id: "loc1", company: "A", role: "R", loc: "Springfield", loc_: { col: "COL 98", rent: "2BR median $1,900/mo", airport: "12 mi", gym: "Summit Walls, 3 mi / 8 min" } });
   const html = render.cardBody(j);
-  const detail = html.slice(html.indexOf("Location detail"));
-  assert.match(detail, /Housing — rent \(2BR\)/);
-  assert.doesNotMatch(detail, /Housing — buy/);
-  assert.match(detail, /Climbing gym<\/span><span class="v">Summit Walls/);
+  const detail = html.slice(html.indexOf("<h3>Springfield</h3>"));
+  assert.match(detail, /Rent \(2BR\)/);
+  assert.doesNotMatch(detail, /Buy \(/);
+  assert.match(detail, /Climbing gym<\/span><span>Summit Walls/);
   assert.doesNotMatch(detail, /Airport/);
   assert.match(detail, /Cost of living/);
   useSetup({ off: ["affordability", "schools", "airport"] });
-  assert.doesNotMatch(render.cardBody(j), /Location detail/, "no location factor on: no location section");
+  assert.doesNotMatch(render.cardBody(j), /<h3>Springfield<\/h3>/, "no location factor on: no location section");
 });
 
 test("the factor rows of a role are the active factors; Edit scores offers a box for every one not scored yet", () => {
@@ -171,7 +150,7 @@ test("the factor rows of a role are the active factors; Edit scores offers a box
   const html = read();
   assert.match(html, /<input class="scorein"[^>]*value=""[^>]*data-k="commute"/);
   assert.match(html, /data-k="rolefit"/);
-  assert.match(html, /<h3>Yours<\/h3>/);
+  assert.match(html, /<h4>Yours<\/h4>/);
 });
 
 test("the Priorities sliders are the active factors; a weight never chosen shows the equal weight", () => {
@@ -183,21 +162,40 @@ test("the Priorities sliders are the active factors; a weight never chosen shows
   assert.match(html, /id="wv-comp">9</);
   assert.match(html, /id="wv-commute">5</);
   assert.doesNotMatch(html, /data-k="pace"/);
-  assert.match(html, /Location &amp; home/);
+  assert.match(html, /Location and home/);
   assert.match(html, /Yours/);
   render.renderPresets();
   assert.match($("presetrow").innerHTML, /data-preset="location"[^>]*>Location-first</);
   assert.match($("presetrow").innerHTML, /data-preset="zero"/);
 });
 
-test("the methodology names the active factors and not the ones switched off", () => {
-  useSetup({ off: ["airport", "pace"], custom: [GYM, COMMUTE] });
-  render.renderMethodology();
-  const m = $("methodfactors").innerHTML;
-  assert.match(m, /<b>Affordability<\/b>/);
-  assert.match(m, /<b>Climbing gym<\/b>/);
-  assert.match(m, /<b>Commute<\/b>/);
-  assert.doesNotMatch(m, /Airport|Pace/);
+test("the list head sorts by the same columns the menu offers, and marks the one in use", () => {
+  st.addJob({ company: "A Co", role: "R1" });
+  $("sort").value = "salary";
+  render.renderCards();
+  const head = $("cards").innerHTML.split('data-id="')[0];
+  for (const k of ["role", "location", "salary", "status", "match"]) assert.match(head, new RegExp(`data-sort="${k}"`));
+  assert.match(head, /data-sort="salary"[^>]*aria-pressed="true">Salary ↓</);
+  assert.equal((head.match(/aria-pressed="true"/g) || []).length, 1);
+});
+
+test("on the map only the picked role is in the list, and a view saved by an older version opens as the list", () => {
+  const a = st.addJob({ company: "A Co", role: "R1" });
+  st.addJob({ company: "B Co", role: "R2" });
+  st.ui.view = "map";
+  st.ui.mapRole = "";
+  render.renderCards();
+  assert.equal($("mapWrap").hidden, false);
+  assert.equal($("cards").hidden, true, "nothing picked: no empty box under the map");
+  st.ui.mapRole = a.id;
+  render.renderCards();
+  assert.equal($("cards").hidden, false);
+  assert.match($("cards").innerHTML, new RegExp(`data-id="${a.id}"`));
+  assert.doesNotMatch($("cards").innerHTML, /B Co/);
+  st.ui.view = "table";
+  render.renderCards();
+  assert.equal($("mapWrap").hidden, true);
+  assert.match($("cards").innerHTML, /B Co/);
 });
 
 test("the 'setup' event redraws everything built from the factor list", () => {
@@ -207,16 +205,16 @@ test("the 'setup' event redraws everything built from the factor list", () => {
   render.refreshForSetup();
   assert.ok(options().includes("gym"));
   assert.match($("wgrid").innerHTML, /data-k="gym"/);
-  assert.match($("methodfactors").innerHTML, /Climbing gym/);
+  assert.match($("sort").innerHTML, /Climbing gym/);
 });
 
 // ---------- one version ----------
-test("the header shows the product version, the footer the build", async () => {
+test("the footer shows the product version and the build", async () => {
   const pkg = JSON.parse(readFileSync(new URL("../server/package.json", import.meta.url), "utf8"));
-  assert.equal(version.PRODUCT_VERSION, pkg.version, "the header's version before Job Hound answers is the server's");
-  assert.equal(version.versionLine(), `v${version.PRODUCT_VERSION} · ${version.APP_DATE} · ${version.APP_NOTE}`);
-  assert.equal(version.versionLine("0.2.0"), `v0.2.0 · ${version.APP_DATE} · ${version.APP_NOTE}`);
-  assert.equal(version.footLine(), `Job Hound build ${version.APP_BUILD} · ${version.APP_DATE}`);
+  assert.equal(version.PRODUCT_VERSION, pkg.version, "the footer's version before Job Hound answers is the server's");
+  assert.equal(version.versionLine(), `Job Hound ${version.PRODUCT_VERSION}`);
+  assert.equal(version.versionLine("0.2.0"), "Job Hound 0.2.0");
+  assert.equal(version.footLine(), `build ${version.APP_BUILD}, ${version.APP_DATE}`);
   render.renderFooter();
   assert.equal($("verline").textContent, version.versionLine());
   assert.equal($("verfoot").textContent, version.footLine());

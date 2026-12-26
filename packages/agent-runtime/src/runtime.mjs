@@ -2,9 +2,12 @@
 // Any host app (Job Hound or future tools) calls just two primitives:
 //   - runtime.structured({ selection, system, prompt, schema, webSearch, retries, signal })
 //   - runtime.runAgent({ selection, system, prompt, mcpServers, cwd, signal, onEvent })
+// and, to get a provider's program ready for the user:
+//   - runtime.startSetup(providerId, "install" | "update" | "signin", { signal, onUrl })
 // Neither method hardcodes any provider or model name.
 import { ProviderRegistry } from "./registry.mjs";
 import { RuntimeError, normalizeSelection, normalizeMcpServers, PERMISSION_POLICIES } from "./contracts.mjs";
+import { SETUP_ACTIONS, runCommand, runInstaller } from "./setup.mjs";
 import { extractJSONForSchema, validateJsonSchema, assertSchemaSupported, buildRepairPrompt } from "./json.mjs";
 
 const NO_SELECTION = Object.freeze({ provider: "", model: "", effort: "" });
@@ -16,6 +19,10 @@ export const DEFAULT_STRUCTURED_TIMEOUT_MS = 600000;
 // its own words (it knows more: stderr, which request stalled) before the
 // runtime's backstop answers for it.
 const BACKSTOP_GRACE_MS = 500;
+
+// How long startSetup() waits for its look at the provider: longer than an
+// inspect() may take to ask a program that was just installed for its version.
+const SETUP_LOOK_TIMEOUT_MS = 20000;
 
 const configError = (message, cause) => new RuntimeError(message, { kind: "config", ...(cause ? { cause } : {}) });
 
@@ -74,6 +81,86 @@ export class AgentRuntime {
    */
   catalog(opts = {}) {
     return this.registry.catalog(opts);
+  }
+
+  /**
+   * Install a provider's program, update it, or sign the user in to it, without
+   * a terminal: nothing opens but the browser a sign-in needs.
+   *
+   *   "install" — the maker's own installer (the driver's `installer`), when the
+   *               program is not installed and the entry says `canInstall`.
+   *   "update"  — the entry's `updateCommand`, when it says `needsUpdate`.
+   *   "signin"  — the entry's `loginCommand`, when the program is installed.
+   *
+   * Which one is possible is decided by a new look at the provider, never by the
+   * caller or the cache. What is run is fixed in the driver; the caller only
+   * names the provider and the action. Two jobs for one provider at a time are
+   * the caller's to prevent.
+   *
+   * @param {string} id the provider
+   * @param {"install" | "update" | "signin"} action
+   * @param {{
+   *   signal?: AbortSignal,
+   *   onUrl?: (url: string) => void,
+   *   timeoutMs?: number,
+   *   scriptDir?: string,
+   *   fetch?: typeof globalThis.fetch
+   * }} [opts]
+   *   signal: stops the job: an install or update with everything it started, a
+   *   sign-in without the browser it opened. onUrl: called at most
+   *   once, during a sign-in, with the https address to sign in at, for when the
+   *   browser did not open. It belongs to this sign-in: do not log or store it.
+   *   timeoutMs: default 15 minutes, 10 for a sign-in. scriptDir: the folder an
+   *   installer's script is saved in while it runs, one only the user can write
+   *   to; default the temp folder. fetch: for tests.
+   * @returns {Promise<null | {
+   *   takesCode: boolean,
+   *   sendCode: (text: string) => boolean,
+   *   done: Promise<{ ok: boolean, reason: string, detail: string }>
+   * }>}
+   *   null: not possible for this provider now (unknown or switched off, nothing
+   *   to install or update, no command for it). Otherwise the job, running.
+   *   takesCode: the program reads a code the user copies from the sign-in page.
+   *   sendCode: hand it over; false when the job takes none, has ended, or the
+   *   text is not one line. done: never rejects. ok: the program ended without an
+   *   error; look at the provider again to see whether it is there or signed in
+   *   (what the registry remembered about it has been dropped by then). reason:
+   *   one of SETUP_REASONS, "" when ok. detail: the last 2,000 characters the
+   *   program printed, or why it never ran, as plain text; web addresses in it
+   *   have no query, and a code that was sent is taken out.
+   */
+  async startSetup(id, action, { signal, onUrl, timeoutMs, scriptDir, fetch } = {}) {
+    const driver = this.registry.getDriver(id);
+    if (!driver || !SETUP_ACTIONS.includes(action)) return null;
+    const config = this.registry.getConfig(id);
+    if (config.enabled === false) return null;
+    const entry = await this.registry.inspectProvider(id, {
+      refresh: true, probeModels: false, probeTimeoutMs: SETUP_LOOK_TIMEOUT_MS
+    });
+
+    const apiKeyVars = driver.apiKeyVars || [];
+    let job = null;
+    if (action === "install" && entry.status === "not_installed" && entry.canInstall) {
+      job = runInstaller({ installer: driver.installer[process.platform], apiKeyVars, scriptDir, signal, timeoutMs, fetch });
+    } else if (action === "update" && entry.enabled && entry.needsUpdate === true && entry.updateCommand) {
+      job = runCommand(entry.updateCommand, { apiKeyVars, env: config.env, signal, timeoutMs });
+    } else if (action === "signin" && entry.status === "installed" && entry.loginCommand) {
+      // With the settings its sessions run with: they can name another folder
+      // for the sign-in to be kept in.
+      job = runCommand(entry.loginCommand, {
+        apiKeyVars, env: config.env, signIn: true, takesCode: entry.signInTakesCode, onUrl, signal, timeoutMs
+      });
+    }
+    if (!job) return null;
+    return {
+      ...job,
+      done: job.done.then(result => {
+        // A check that began before the job ended may still be running, and
+        // would answer the next look with how things were.
+        this.registry.configure(id);
+        return result;
+      })
+    };
   }
 
   /**

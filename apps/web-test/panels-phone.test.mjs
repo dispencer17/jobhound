@@ -1,4 +1,4 @@
-// "Phone access" (js/phone.js): the plain functions that turn the server's
+// "Phones and other computers" (js/phone.js): the plain functions that turn the server's
 // JSON into HTML and request bodies, the model that talks to the server
 // through api.js (with a stubbed fetch), and wire() on a tiny fake DOM with
 // fake timers. Run: node --test "apps/web-test/panels-*.test.mjs"
@@ -7,10 +7,12 @@ import assert from "node:assert/strict";
 
 import {
   LAN_WARNING, PHONE_ONLY, LEAD_COMPUTER, LEAD_PHONE, BINDS, remoteBody, phoneAddresses, qrSrc, formatCode,
-  expiryText, lastSeenText, remoteControlsHTML, pairingHTML, devicesHTML, phoneBodyHTML, createPhoneModel,
+  expiryText, lastSeenText, remoteControlsHTML, pairingHTML, devicesHTML, phoneBodyHTML, createPhoneModel, plainAddress, KEEP_ON, ALLOW_NETWORK,
   phoneSection, wirePhone, forgetThisBrowser, TICK_MS, REFRESH_MS, PAIR_POLL_EVERY
 } from "../web/js/phone.js";
 import { serverHealth, ApiError } from "../web/js/api.js";
+import { copyText, COPY_UNAVAILABLE } from "../web/js/util.js";
+import { miniPage } from "./mini-dom.mjs";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 const iso = ms => new Date(ms).toISOString();
@@ -100,25 +102,25 @@ test("the Wi-Fi choice carries a plain warning that it is not encrypted", () => 
   assert.match(lan, /http:\/\/192\.168\.1\.20:8787<\/code> <span class="pvnote">on this Wi-Fi/);
 });
 
-test("on the computer: the switch, the addresses a phone can open, the server's sentence, Pair a phone", () => {
+test("on the computer: the switch, the addresses a device can open, the server's sentence, Pair a device", () => {
   const on = remoteControlsHTML(REMOTE_ON);
-  assert.match(on, /Phone access is <span class="good">ON<\/span>/);
-  assert.match(on, /id="ph-enabled" data-ph="enabled" aria-label="Phone access" checked>/);
+  assert.match(on, /Access from phones and other computers is <span class="good">ON<\/span>/);
+  assert.match(on, /id="ph-enabled" data-ph="enabled" aria-label="Access from phones and other computers" checked>/);
   assert.match(on, /<code>http:\/\/100\.101\.102\.103:8787<\/code> <span class="pvnote">through Tailscale/);
   assert.doesNotMatch(on, /192\.168\.1\.20/, "an address nobody listens on is not offered");
-  assert.match(on, /id="ph-pair" data-ph="pair">Pair a phone</);
+  assert.match(on, /id="ph-pair" data-ph="pair">Pair a device</);
   assert.deepEqual(phoneAddresses(REMOTE_ON).map(a => a.address), ["100.101.102.103"]);
 
   const off = remoteControlsHTML(REMOTE_OFF);
-  assert.match(off, /Phone access is <span class="bad">OFF<\/span>/);
+  assert.match(off, /Access from phones and other computers is <span class="bad">OFF<\/span>/);
   assert.doesNotMatch(off, /id="ph-enabled"[^>]* checked/);
-  assert.doesNotMatch(off, /Pair a phone/);
-  assert.match(off, /Switch phone access on to pair a phone\./);
+  assert.doesNotMatch(off, /Pair a device/);
+  assert.match(off, /Switch this on to pair a device\./);
 
-  const said = "Phone access is on, but Tailscale isn't running on this computer, so no phone can connect yet. <Start Tailscale>";
+  const said = "This is switched on, but Tailscale isn't running on this computer, so no phone or other computer can connect yet. <Start Tailscale>";
   const waiting = remoteControlsHTML({ ...REMOTE_ON, listening: [], message: said });
-  assert.match(waiting, /isn&#39;t running on this computer, so no phone can connect yet\. &lt;Start Tailscale&gt;/);
-  assert.doesNotMatch(waiting, /Pair a phone/);
+  assert.match(waiting, /isn&#39;t running on this computer, so no phone or other computer can connect yet\. &lt;Start Tailscale&gt;/);
+  assert.doesNotMatch(waiting, /Pair a device/);
 });
 
 test("the pairing code: readable, how long it works, and the QR as an <img> data URL, never as markup", () => {
@@ -144,6 +146,45 @@ test("the pairing code: readable, how long it works, and the QR as an <img> data
   assert.match(qrSrc('<?xml version="1.0"?>\n<svg></svg>'), /^data:image\/svg\+xml,/);
 });
 
+test("for another computer: the plain address and the code, each with a copy button, and where to type them", () => {
+  const pair = { ...PAIR, urls: ["http://100.64.0.10:8787/pair?code=042137", "http://192.168.1.20:8787/pair?code=042137"] };
+  const html = pairingHTML(pair, NOW);
+  const [phone, computer] = html.split("On another computer");
+  assert.ok(computer, "a part of its own");
+  assert.match(phone, /On a phone/);
+  assert.match(phone, /class="phqr"/, "the QR code is for the phone's camera");
+  assert.doesNotMatch(computer, /<img|camera/);
+  assert.match(computer, /In Job Hound there, choose “I already use Job Hound on another computer” in the first set-up, or “Connect to another computer…” in the menu of its icon by the clock\. Then type these:/);
+  // As the desktop program's Address and Code boxes take them.
+  assert.match(computer, /<label for="ph-addr">Address<\/label><input class="edit" id="ph-addr" readonly value="100\.64\.0\.10:8787">/);
+  assert.match(computer, /<label for="ph-codebox">Code<\/label><input class="edit" id="ph-codebox" readonly value="042 137">/);
+  assert.equal((computer.match(/data-ph="copy"/g) || []).length, 2);
+  assert.equal((computer.match(/>Copy</g) || []).length, 2);
+  assert.doesNotMatch(computer, /http:|\/pair/, "no web address to type there");
+
+  // With no address there is nothing to type anywhere, and the reason is said.
+  const none = pairingHTML({ ...PAIR, urls: [], qrSvg: "", message: "This is switched off." }, NOW);
+  assert.doesNotMatch(none, /On another computer|data-ph="copy"/);
+  assert.doesNotMatch(pairingHTML(pair, NOW + 11 * 60000), /On another computer|data-ph="copy"/, "nor once the code has run out");
+});
+
+test("the plain address is host:port and nothing else", () => {
+  assert.equal(plainAddress("http://100.64.0.10:8787/pair?code=042137"), "100.64.0.10:8787");
+  assert.equal(plainAddress("http://100.64.0.10:80/pair?code=1"), "100.64.0.10:80", "port 80 is kept: the program would take 8787 for a missing one");
+  for (const odd of ["", null, "nonsense", 'http://10.0.0.5"><img src=x>:8787/pair', "http://user@10.0.0.5:8787/pair", "https://10.0.0.5:8787/pair"]) assert.equal(plainAddress(odd), "", String(odd));
+});
+
+test("the section says what the computer has to do: be on and awake, start by itself, and be allowed by Windows", () => {
+  for (const remote of [REMOTE_ON, REMOTE_OFF]) {
+    const html = remoteControlsHTML(remote);
+    assert.match(html, /This computer must be on, awake and running Job Hound\./);
+    assert.match(html, /“Start when I sign in”, in the menu of Job Hound&#39;s icon by the clock/);
+    assert.match(html, /Windows may ask once whether to allow Job Hound on the network\. Allow it\./);
+  }
+  assert.doesNotMatch(phoneBodyHTML({ loaded: true, onComputer: false, devices: DEVICES, current: "d1" }, NOW), /must be on|Windows may ask/, "for the computer itself only");
+  assert.doesNotMatch(`${KEEP_ON} ${ALLOW_NETWORK}`, /server|firewall|port\b/i);
+});
+
 test("the pairing code counts down and then says it expired", () => {
   const exp = iso(NOW + 10 * 60000);
   assert.equal(expiryText(exp, NOW), "Works once, for the next 10 minutes.");
@@ -152,15 +193,15 @@ test("the pairing code counts down and then says it expired", () => {
   assert.equal(expiryText(iso(NOW + 61000), NOW), "Works once, for the next 2 minutes.");
   assert.equal(expiryText(exp, NOW + 10 * 60000), "This code has expired.");
   const expired = pairingHTML(PAIR, NOW + 11 * 60000);
-  assert.match(expired, /This code has expired\. Make a new one to pair a phone\./);
+  assert.match(expired, /This code has expired\. Make a new one to pair a device\./);
   assert.doesNotMatch(expired, /phcode|<img/);
   assert.match(expired, /data-ph="pair">New code</);
 });
 
 test("a pairing code with no address says why (the server's sentence)", () => {
-  const html = pairingHTML({ ...PAIR, urls: [], qrSvg: "", message: "Phone access is off, so there is no address for a phone to open." }, NOW);
-  assert.match(html, /<p class="agwarn">Phone access is off, so there is no address for a phone to open\.<\/p>/);
-  assert.match(html, /Enter this code on the pairing page on your phone\./);
+  const html = pairingHTML({ ...PAIR, urls: [], qrSvg: "", message: "This is switched off, so there is no address to open." }, NOW);
+  assert.match(html, /<p class="agwarn">This is switched off, so there is no address to open\.<\/p>/);
+  assert.match(html, /Enter this code on the pairing page on the other device\./);
 });
 
 test("device rows are escaped: a device name is whatever the phone typed", () => {
@@ -175,25 +216,25 @@ test("device rows are escaped: a device name is whatever the phone typed", () =>
   assert.ok(!confirm.includes("<img"));
 });
 
-test("on the computer every device can be removed; on a phone only its own row, as “Unpair this phone”", () => {
+test("on the computer every device can be removed; on a phone only its own row, as “Unpair this device”", () => {
   const pc = devicesHTML(DEVICES, { onComputer: true, current: null, nowMs: NOW });
   assert.equal((pc.match(/data-ph="remove"/g) || []).length, 2);
-  assert.doesNotMatch(pc, /Unpair this phone|this phone<\/span>/);
+  assert.doesNotMatch(pc, /Unpair this device|this device<\/span>/);
   assert.match(pc, /Last seen 5 minutes ago/);
   assert.match(pc, /Paired [A-Z][a-z]{2} \d+, 2026, not seen since/);
 
   const phone = devicesHTML(DEVICES, { onComputer: false, current: "d2", nowMs: NOW });
   assert.equal((phone.match(/data-ph="remove"/g) || []).length, 1);
-  assert.match(phone, /data-ph="remove" data-id="d2">Unpair this phone</);
-  assert.match(phone, /Tablet <span class="pill">this phone<\/span>/);
+  assert.match(phone, /data-ph="remove" data-id="d2">Unpair this device</);
+  assert.match(phone, /Tablet <span class="pill">this device<\/span>/);
 
   const sure = devicesHTML(DEVICES, { onComputer: false, current: "d2", confirming: "d2", nowMs: NOW });
-  assert.match(sure, /Unpair this phone\? You'll need a new code from the computer/);
-  assert.match(sure, /forgets the copy of Job Hound it keeps/, "the user is told the phone's copy goes too");
+  assert.match(sure, /Unpair this device\? You'll need a new code from the computer Job Hound runs on/);
+  assert.match(sure, /forgets the copy of Job Hound it keeps/, "the user is told the copy kept here goes too");
   assert.match(sure, /data-ph="remove-yes" data-id="d2">Unpair</);
   assert.match(sure, /data-ph="remove-no">Keep</);
 
-  assert.match(devicesHTML([], { onComputer: true }), /No phones are paired yet\./);
+  assert.match(devicesHTML([], { onComputer: true }), /No devices are paired yet\./);
 });
 
 test("last seen in words", () => {
@@ -209,17 +250,17 @@ test("the whole body: computer controls vs one sentence on a phone", () => {
   const base = { loaded: true, devices: DEVICES, current: null, remote: REMOTE_ON };
   const pc = phoneBodyHTML({ ...base, onComputer: true }, NOW);
   assert.match(pc, /id="ph-enabled"/);
-  assert.match(pc, /Pair a phone/);
-  assert.match(pc, /Paired phones/);
+  assert.match(pc, /Pair a device/);
+  assert.match(pc, /Paired devices/);
   assert.doesNotMatch(pc, new RegExp(PHONE_ONLY.replace(/[.,]/g, "\\$&")));
 
   const phone = phoneBodyHTML({ ...base, onComputer: false, current: "d1" }, NOW);
-  assert.doesNotMatch(phone, /id="ph-enabled"|Pair a phone|ph-bind|data-ph="pair"/);
-  assert.match(phone, /Phone access is switched on and off, and new phones are paired, on the computer Job Hound runs on\./);
-  assert.match(phone, /Unpair this phone/);
+  assert.doesNotMatch(phone, /id="ph-enabled"|Pair a device|ph-bind|data-ph="pair"/);
+  assert.match(phone, /This is switched on and off, and new devices are paired, on the computer Job Hound runs on\./);
+  assert.match(phone, /Unpair this device/);
 
   const gone = phoneBodyHTML({ ...base, onComputer: false, unpairedSelf: true }, NOW);
-  assert.match(gone, /This phone is no longer paired/);
+  assert.match(gone, /This device is no longer paired/);
   for (const words of [LEAD_COMPUTER, LEAD_PHONE, PHONE_ONLY, LAN_WARNING, pc, phone]) {
     assert.doesNotMatch(words, /bridge|Supabase|server|sync client|\bAPI\b/i);
   }
@@ -239,7 +280,7 @@ test("in a window on the computer that Job Hound no longer lets in: it says so, 
   const html = phoneBodyHTML(m.state, NOW);
   assert.match(html, /This window isn't let in to Job Hound any more\./);
   assert.doesNotMatch(html, new RegExp(PHONE_ONLY.replace(/[.,]/g, "\\$&")));
-  assert.doesNotMatch(html, /Paired (phones|devices)|Unpair|No devices/);
+  assert.doesNotMatch(html, /Paired devices|Unpair|No devices/);
   assert.doesNotMatch(html, /bridge|Supabase|server|sync client|\bAPI\b/i);
 
   // Let in again: the next look is the computer's.
@@ -273,7 +314,7 @@ test("on the computer vs on a phone is api.js onThisComputer()", async () => {
   assert.equal(phone.state.onComputer, false);
   assert.equal(phone.state.current, "d1");
   assert.ok(!phoneCalls.some(c => c.path === "/api/remote"), "a phone does not ask for the computer's settings");
-  assert.doesNotMatch(phoneBodyHTML(phone.state, NOW), /Pair a phone/);
+  assert.doesNotMatch(phoneBodyHTML(phone.state, NOW), /Pair a device/);
 });
 
 test("switching on, and the network choice, send exactly { enabled, bind }", async () => {
@@ -296,7 +337,7 @@ test("switching on, and the network choice, send exactly { enabled, bind }", asy
 });
 
 test("a refused change shows the server's sentence and the switch stays as saved", async () => {
-  const sentence = "This can only be changed from the computer that runs Job Hound, not from a phone.";
+  const sentence = "This can only be changed on the computer that runs Job Hound, not from another device.";
   stubFetch({ "PUT /api/remote": [403, { ok: false, error: sentence }] });
   const m = createPhoneModel({ isComputer: async () => true });
   Object.assign(m.state, { loaded: true, onComputer: true, remote: REMOTE_OFF });
@@ -304,7 +345,7 @@ test("a refused change shows the server's sentence and the switch stays as saved
   assert.equal(m.state.remote, REMOTE_OFF);
   const html = phoneBodyHTML(m.state, NOW);
   assert.doesNotMatch(html, /id="ph-enabled"[^>]* checked/);
-  assert.match(html, /<span class="pvmsg bad" id="ph-remote-msg" role="status">This can only be changed from the computer that runs Job Hound, not from a phone\.<\/span>/);
+  assert.match(html, /<span class="pvmsg bad" id="ph-remote-msg" role="status">This can only be changed on the computer that runs Job Hound, not from another device\.<\/span>/);
 });
 
 test("pairing: the code is asked for with POST, and a new device closes it", async () => {
@@ -329,13 +370,13 @@ test("pairing: the code is asked for with POST, and a new device closes it", asy
   await m.pollDevices();
   assert.equal(m.state.pair, null);
   const html = phoneBodyHTML(m.state, NOW);
-  assert.match(html, /✓ &lt;b&gt;New&lt;\/b&gt; phone is paired\./);
+  assert.match(html, /&lt;b&gt;New&lt;\/b&gt; phone is paired\./);
 });
 
 test("removing a device sends DELETE for its id; a phone that unpairs itself says so", async () => {
   const calls = stubFetch({
     "DELETE /api/devices/d2": [200, { ok: true, revoked: true, id: "d2" }],
-    "DELETE /api/devices/a%2Fb": [403, { ok: false, error: "A phone can only remove itself. Remove other devices on the computer that runs Job Hound." }],
+    "DELETE /api/devices/a%2Fb": [403, { ok: false, error: "A paired device can only remove itself. Remove other devices on the computer that runs Job Hound." }],
     "GET /api/devices": [200, { ok: true, devices: [DEVICES[0]], current: null }]
   });
   const pc = createPhoneModel({ isComputer: async () => true });
@@ -344,7 +385,7 @@ test("removing a device sends DELETE for its id; a phone that unpairs itself say
   assert.deepEqual(pc.state.devices.map(d => d.id), ["d1"]);
 
   assert.equal(await pc.removeDevice("a/b"), false);
-  assert.match(phoneBodyHTML(pc.state, NOW), /A phone can only remove itself\./);
+  assert.match(phoneBodyHTML(pc.state, NOW), /A paired device can only remove itself\./);
   assert.deepEqual(calls.filter(c => c.method === "DELETE").map(c => c.path), ["/api/devices/d2", "/api/devices/a%2Fb"]);
 
   stubFetch({ "DELETE /api/devices/d2": [200, { ok: true, revoked: true, id: "d2" }] });
@@ -352,7 +393,7 @@ test("removing a device sends DELETE for its id; a phone that unpairs itself say
   Object.assign(phone.state, { loaded: true, onComputer: false, devices: [...DEVICES], current: "d2" });
   assert.equal(await phone.removeDevice("d2"), true);
   assert.equal(phone.state.unpairedSelf, true);
-  assert.match(phoneBodyHTML(phone.state, NOW), /This phone is no longer paired/);
+  assert.match(phoneBodyHTML(phone.state, NOW), /This device is no longer paired/);
 });
 
 // ---------- the section and wire() ----------
@@ -360,9 +401,9 @@ test("removing a device sends DELETE for its id; a phone that unpairs itself say
 test("the section's HTML: its own ids, the heading and what it is for", () => {
   const { html, wire } = phoneSection();
   assert.equal(typeof wire, "function");
-  assert.match(html, /<h3>Phone access<\/h3>/);
+  assert.match(html, /<h3>Phones and other computers<\/h3>/);
   for (const id of html.match(/id="[^"]+"/g)) assert.match(id, /^id="ph-/);
-  assert.match(LEAD_COMPUTER, /^Open Job Hound on your phone\. Tailscale is a free app that connects your own devices privately/);
+  assert.match(LEAD_COMPUTER, /^Open this Job Hound on your phone or on another computer\. Tailscale is a free app that connects your own devices privately/);
 });
 
 test("wire(): pairing counts down, finds the new phone, and every timer stops once the panel is gone", async () => {
@@ -382,7 +423,7 @@ test("wire(): pairing counts down, finds the new phone, and every timer stops on
   await settle();
   const section = root.querySelector("#ph-section");
   assert.equal(root.querySelector("#ph-lead").textContent, LEAD_COMPUTER);
-  assert.match(root.querySelector("#ph-body").innerHTML, /Pair a phone/);
+  assert.match(root.querySelector("#ph-body").innerHTML, /Pair a device/);
   assert.equal(timers.byMs(REFRESH_MS).length, 1, "a slow refresh runs while the panel is open");
   assert.equal(timers.byMs(TICK_MS).length, 0, "no countdown without a code");
 
@@ -398,7 +439,7 @@ test("wire(): pairing counts down, finds the new phone, and every timer stops on
 
   devices = [DEVICES[0], { id: "d9", name: "New phone", created_at: iso(now), last_seen_at: iso(now) }];
   for (let i = 1; i < PAIR_POLL_EVERY; i++) await timers.run(TICK_MS);
-  assert.match(root.querySelector("#ph-body").innerHTML, /✓ New phone is paired\./);
+  assert.match(root.querySelector("#ph-body").innerHTML, /New phone is paired\./);
   assert.doesNotMatch(root.querySelector("#ph-body").innerHTML, /042 137/);
   assert.equal(timers.byMs(TICK_MS).length, 0, "the countdown stopped with the code");
 
@@ -431,7 +472,7 @@ test("wire(): a code that runs out says so and stops counting", async () => {
   await settle();
   now += 10 * 60000 + 1;
   await timers.run(TICK_MS);
-  assert.match(root.querySelector("#ph-body").innerHTML, /This code has expired\. Make a new one to pair a phone\./);
+  assert.match(root.querySelector("#ph-body").innerHTML, /This code has expired\. Make a new one to pair a device\./);
   assert.equal(timers.byMs(TICK_MS).length, 0);
   fire(root.querySelector("#ph-section"), "click", { dataset: { ph: "pair-close" } });
   assert.doesNotMatch(root.querySelector("#ph-body").innerHTML, /expired/);
@@ -453,15 +494,15 @@ test("wire(): on a phone, its own row unpairs after a second tap; the switch is 
   const section = root.querySelector("#ph-section");
   assert.equal(root.querySelector("#ph-lead").textContent, LEAD_PHONE);
   const body = () => root.querySelector("#ph-body").innerHTML;
-  assert.doesNotMatch(body(), /id="ph-enabled"|Pair a phone/);
+  assert.doesNotMatch(body(), /id="ph-enabled"|Pair a device/);
   assert.ok(!asked.includes("GET /api/remote"));
   fire(section, "click", { dataset: { ph: "remove", id: "d1" } });
-  assert.match(body(), /Unpair this phone\?/);
+  assert.match(body(), /Unpair this device\?/);
   assert.ok(!asked.some(a => a.startsWith("DELETE")), "nothing is removed on the first tap");
   fire(section, "click", { dataset: { ph: "remove-yes", id: "d1" } });
   await settle();
   assert.ok(asked.includes("DELETE /api/devices/d1"));
-  assert.match(body(), /This phone is no longer paired/);
+  assert.match(body(), /This device is no longer paired/);
   assert.equal(forgot, 1, "and it forgets what it kept of Job Hound");
 });
 
@@ -531,7 +572,7 @@ test("wire(): the switch that is refused goes back and says why", async () => {
   const request = async (path, init = {}) => {
     if (path === "/api/remote" && !init.method) return REMOTE_OFF;
     if (path === "/api/devices") return { devices: [], current: null };
-    if (path === "/api/remote" && init.method === "PUT") throw new ApiError("Phone access can go through Tailscale or through your local network. Choose one of those.", { status: 400 });
+    if (path === "/api/remote" && init.method === "PUT") throw new ApiError("Phones and other computers can connect through Tailscale or through your local network. Choose one of those.", { status: 400 });
     throw new Error(path);
   };
   wirePhone(root, { request, isComputer: async () => true, now: () => NOW, timers: fakeTimers(), doc: null });
@@ -540,7 +581,59 @@ test("wire(): the switch that is refused goes back and says why", async () => {
   await settle();
   const html = root.querySelector("#ph-body").innerHTML;
   assert.doesNotMatch(html, /id="ph-enabled"[^>]* checked/);
-  assert.match(html, /Phone access can go through Tailscale or through your local network\. Choose one of those\./);
+  assert.match(html, /Phones and other computers can connect through Tailscale or through your local network\. Choose one of those\./);
+});
+
+// The section on a page made from its own HTML (mini-dom.mjs), so the copy
+// buttons are the ones it really draws.
+async function pairingPage(copy) {
+  const doc = miniPage(`<div id="panel">${phoneSection().html}</div>`);
+  const timers = fakeTimers();
+  const request = async path => {
+    if (path === "/api/remote") return REMOTE_ON;
+    if (path === "/api/devices") return { devices: [], current: null };
+    if (path === "/api/pair/start") return { ...PAIR, urls: ["http://100.64.0.10:8787/pair?code=042137"] };
+    throw new Error(path);
+  };
+  const at = sel => doc.body.querySelector(sel);
+  const handle = wirePhone(at("#panel"), { request, isComputer: async () => true, now: () => NOW, timers, doc, copy });
+  await settle();
+  at("#ph-pair").click();
+  await settle();
+  return { doc, at, timers, handle, again: () => timers.run(REFRESH_MS) };
+}
+
+test("the copy buttons copy what is shown, say so, and still say so when the section is drawn again", async () => {
+  const copied = [];
+  const p = await pairingPage(async (what, { field }) => { copied.push([what, field.id]); return true; });
+  p.at("#ph-copy-addr").click();
+  await settle();
+  assert.deepEqual(copied, [["100.64.0.10:8787", "ph-addr"]]);
+  assert.equal(p.at("#ph-copy-addr").textContent, "Copied");
+  assert.equal(p.at("#ph-copy-code").textContent, "Copy");
+  await p.again();
+  assert.equal(p.at("#ph-copy-addr").textContent, "Copied");
+  // The clipboard holds one thing: the last one copied.
+  p.at("#ph-copy-code").click();
+  await settle();
+  assert.deepEqual(copied[1], ["042 137", "ph-codebox"]);
+  assert.equal(p.at("#ph-copy-code").textContent, "Copied");
+  assert.equal(p.at("#ph-copy-addr").textContent, "Copy");
+  assert.equal(p.at("#ph-copynote").textContent, "");
+  p.handle.stop();
+});
+
+test("a browser that won't copy leaves the text selected and says how to copy it", async () => {
+  const p = await pairingPage((what, opts) => copyText(what, { ...opts, clipboard: null, doc: null }));
+  const field = p.at("#ph-addr");
+  field.select = function () { this.selected = true; };
+  p.at("#ph-copy-addr").click();
+  await settle();
+  assert.equal(p.at("#ph-copy-addr").textContent, "Copy");
+  assert.equal(p.at("#ph-copynote").textContent, COPY_UNAVAILABLE);
+  assert.equal(p.at("#ph-addr"), field, "not drawn again: that would lose the selection");
+  assert.equal(field.selected, true);
+  p.handle.stop();
 });
 
 test("wire() on a panel without the section does nothing", () => {
@@ -584,7 +677,7 @@ test("when the list can't be read as the code is made, the first look that works
   devices.push({ id: "d9", name: "New phone", created_at: iso(NOW), last_seen_at: iso(NOW) });
   await m.pollDevices();
   assert.equal(m.state.pair, null);
-  assert.match(phoneBodyHTML(m.state, NOW), /✓ New phone is paired\./);
+  assert.match(phoneBodyHTML(m.state, NOW), /New phone is paired\./);
 });
 
 test("while the switch or the network choice is being saved they stay where they were put", async () => {
@@ -607,7 +700,7 @@ test("while the switch or the network choice is being saved they stay where they
   gate.resolve();
   await settle();
   assert.match(body(), /id="ph-enabled"[^>]* checked>/);
-  assert.match(body(), /Phone access is <span class="good">ON<\/span>/);
+  assert.match(body(), /Access from phones and other computers is <span class="good">ON<\/span>/);
 
   const gate2 = deferred();
   const root2 = fakeRoot();
@@ -665,7 +758,7 @@ test("phone access changed elsewhere ('remote-setting' on the app bus) is read a
   wirePhone(root, { request, isComputer: async () => true, now: () => NOW, timers, doc: null });
   await settle();
   const body = () => root.querySelector("#ph-body").innerHTML;
-  assert.match(body(), /data-ph="enabled" aria-label="Phone access" checked>/);
+  assert.match(body(), /data-ph="enabled" aria-label="Access from phones and other computers" checked>/);
   assert.equal(timers.byMs(REFRESH_MS).length, 1, "the fallback look is still there");
 
   // Switched off in another window on the computer: no 30 s wait.
@@ -674,7 +767,7 @@ test("phone access changed elsewhere ('remote-setting' on the app bus) is read a
   emit("remote-setting", { enabled: false, bind: "tailscale" });
   await settle();
   assert.deepEqual(asked.slice(before).sort(), ["GET /api/devices", "GET /api/remote"]);
-  assert.match(body(), /data-ph="enabled" aria-label="Phone access">/);
+  assert.match(body(), /data-ph="enabled" aria-label="Access from phones and other computers">/);
 
   // Once the panel is gone, the event asks nothing.
   root.isConnected = false;

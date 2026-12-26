@@ -16,6 +16,11 @@
 //                          apps/desktop/verify-out/, git-ignored)
 //   --no-browser           skip the check that opens two small pages in the
 //                          default browser
+//   --only <groups>        only these groups of checks, with commas between:
+//                          main, hidden, held-port, moved, attach, not-ours,
+//                          starting, problem, quit-asks, unread, leftovers,
+//                          connect, connect-more (only main opens the default
+//                          browser)
 //   --keep                 keep the temporary folders (data, settings, logs)
 //
 // Every run of the program gets its own temporary data folder
@@ -35,6 +40,22 @@
 // made from the run's data folder (its local-key.json and run.json), as the
 // shell's do. One check makes requests with neither and sees them locked out.
 //
+// The connect group stands in for a user's second computer: the program opens
+// the Job Hound of a "main computer", a real server from the same files with a
+// data folder and port of its own, reached at this computer's own Tailscale
+// address (as that server finds it), which the server takes for another
+// device. Without a Tailscale address those checks are "not checked". The
+// address is written <tailscale> in what is printed and saved.
+//
+// The connect-more group needs a main computer that behaves badly (holds its
+// health answer, answers health but never sends its page), so it has a small
+// stand-in in this script, on the same address, and for a home network on this
+// computer's own home address (written <home>). To see whose window has the
+// focus, it opens a small window of its own as "the program the user types
+// in"; if someone uses the computer meanwhile, that check is "not checked".
+// The leftovers group has a stand-in for the browser a sign-in opens: a small
+// program that shows a window. No real browser is opened by either.
+//
 // Nothing here starts a search, reads a posting or calls an AI provider: the
 // first-launch walk-through is left with Finish later (never Finish, which
 // switches the weekly search on), roles are typed in by hand (no link, so no
@@ -43,6 +64,7 @@
 //
 // Windows only, like the shell's checks: macOS and Linux are not built yet.
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -68,23 +90,26 @@ const say = text => console.log(`[${stamp()}] ${text}`);
 // ---------- options ----------
 
 function parseOptions(argv) {
-  const o = { exe: "", installer: "", out: "", browser: true, keep: false };
+  const o = { exe: "", installer: "", out: "", browser: true, keep: false, only: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
       const v = argv[++i];
       if (!v) throw new Error(`${a} needs a value.`);
-      return path.resolve(v);
+      return v;
     };
-    if (a === "--exe") o.exe = value();
-    else if (a === "--installer") o.installer = value();
-    else if (a === "--out") o.out = value();
+    if (a === "--exe") o.exe = path.resolve(value());
+    else if (a === "--installer") o.installer = path.resolve(value());
+    else if (a === "--out") o.out = path.resolve(value());
+    else if (a === "--only") o.only = value().split(",").map(g => g.trim()).filter(Boolean);
     else if (a === "--no-browser") o.browser = false;
     else if (a === "--keep") o.keep = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`Unknown option ${a}. See the top of scripts/verify.mjs.`);
   }
   if (o.exe && o.installer) throw new Error("Give --exe or --installer, not both.");
+  const unknown = o.only.filter(g => !Object.hasOwn(GROUPS, g));
+  if (unknown.length) throw new Error(`No group of checks is called ${unknown.join(", ")}. There are: ${Object.keys(GROUPS).join(", ")}.`);
   return o;
 }
 
@@ -195,14 +220,20 @@ function rmrf(dir) {
 
 // What a screenshot or a saved line must not show: the Windows user name,
 // the computer's name and any e-mail address (replaced with <user>, <email>),
-// and the one-time link a window was let in with (written /open/…: until it
-// is used or runs out, it lets a browser in).
+// the one-time link a window was let in with (written /open/…: until it
+// is used or runs out, it lets a browser in), and this computer's Tailscale
+// address (<tailscale>).
+const OWN_ADDRESSES = Object.entries(os.networkInterfaces()).flatMap(([name, list]) => list.filter(a => a.family === "IPv4").map(a => ({ name, address: a.address })));
+const HOME_ADDRESS = OWN_ADDRESSES.find(a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address) && !/virtual|vethernet|wsl|docker/i.test(a.name))?.address || "";
+const TAILSCALE_ADDRESS = OWN_ADDRESSES.find(a => /tailscale/i.test(a.name) && /^100\./.test(a.address))?.address || "";
 const PRIVATE_WORDS = [...new Set([os.userInfo().username, os.hostname()].filter(w => w && w.length >= 3))];
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function scrub(text) {
   let s = String(text);
   if (PRIVATE_WORDS.length) s = s.replace(new RegExp(`\\b(?:${PRIVATE_WORDS.map(escapeRe).join("|")})\\b`, "gi"), "<user>");
   s = s.replace(/\/open\/[^\s"'<>)\]]+/g, "/open/…");
+  s = s.replace(/\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g, "<tailscale>");
+  if (HOME_ADDRESS) s = s.replaceAll(HOME_ADDRESS, "<home>");
   return s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>");
 }
 /** The same, inside a page, before a screenshot (text, form values, titles). */
@@ -210,7 +241,8 @@ function scrubInPage(words) {
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = words.length ? new RegExp(`\\b(?:${words.map(esc).join("|")})\\b`, "gi") : null;
   const mail = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-  const clean = t => (re ? String(t).replace(re, "<user>") : String(t)).replace(mail, "<email>");
+  const tailscale = /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g;
+  const clean = t => (re ? String(t).replace(re, "<user>") : String(t)).replace(mail, "<email>").replace(tailscale, "<tailscale>");
   const walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const c = clean(n.nodeValue);
@@ -250,6 +282,21 @@ public static class JhVerifyWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
+  [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int at);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint at, StringBuilder s, int n, uint flags);
+  // The items of the menu a popup window (class #32768) shows: "<command id>|<text>" (MN_GETHMENU, MF_BYPOSITION).
+  public static List<string> MenuItems(IntPtr popup) {
+    var found = new List<string>();
+    var menu = SendMessage(popup, 0x01E1, IntPtr.Zero, IntPtr.Zero);
+    for (int i = 0, n = GetMenuItemCount(menu); i < n; i++) {
+      var t = new StringBuilder(256); GetMenuString(menu, (uint)i, t, 256, 0x400);
+      found.Add(GetMenuItemID(menu, i) + "|" + t);
+    }
+    return found;
+  }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct NOTIFYICONIDENTIFIER { public uint cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
   [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT r);
@@ -337,7 +384,14 @@ while ($true) {
         })
       }
       "findclass" { $out = ([JhVerifyWin]::FindWindow([string]$req.cls, $null) -ne [IntPtr]::Zero) }
-      "post" { $out = [JhVerifyWin]::PostMessage([IntPtr][long]$req.hwnd, [uint32]$req.msg, [IntPtr][long]$req.wparam, [IntPtr]::Zero) }
+      "post" { $out = [JhVerifyWin]::PostMessage([IntPtr][long]$req.hwnd, [uint32]$req.msg, [IntPtr][long]$req.wparam, [IntPtr][long]$req.lparam) }
+      "menuitems" {
+        $out = @([JhVerifyWin]::MenuItems([IntPtr][long]$req.hwnd) | ForEach-Object {
+          $p = $_.Split("|", 2)
+          [pscustomobject]@{ id = [long]$p[0]; text = $p[1] }
+        })
+      }
+      "front" { $out = [JhVerifyWin]::GetForegroundWindow().ToInt64() }
       "procs" {
         $out = @(Get-CimInstance Win32_Process | ForEach-Object {
           [pscustomobject]@{ pid = [long]$_.ProcessId; ppid = [long]$_.ParentProcessId; name = [string]$_.Name; path = [string]$_.ExecutablePath }
@@ -473,6 +527,28 @@ const processes = async () => asList(await win.call("procs"));
 const nodeChildren = async pid => (await processes()).filter(p => p.ppid === pid && /^node(\.exe)?$/i.test(p.name));
 const WM_CLOSE = 0x0010;
 const closeWindow = hwnd => win.call("post", { hwnd, msg: WM_CLOSE, wparam: 0 });
+const frontWindow = async () => Number(await win.call("front"));
+/**
+ * Choose `name` in the program's tray menu. The menu is opened as a right
+ * click on the icon opens it (the message the Windows shell sends for one; it
+ * comes up at the mouse pointer), its items are read, it is closed, and the
+ * program gets the message that choosing the item sends. → the items' texts,
+ * or null when there was no menu or no such item.
+ */
+async function pressInTray(pid, name) {
+  const icon = (await windowsOf(pid)).find(w => w.cls === "tray_icon_app");
+  if (!icon) return null;
+  await win.call("post", { hwnd: icon.hwnd, msg: 6002, wparam: 0, lparam: 0x0205 });
+  const popup = (await waitFor(async () => (await windowsOf(pid)).find(w => w.visible && w.cls === "#32768"), 5000, 30))?.value;
+  if (!popup) return null;
+  const items = asList(await win.call("menuitems", { hwnd: popup.hwnd }));
+  await win.call("post", { hwnd: popup.hwnd, msg: 0x0100, wparam: 0x1B }); // Esc
+  await waitFor(async () => !(await windowsOf(pid)).some(w => w.visible && w.cls === "#32768"), 3000, 30);
+  const item = items.find(i => i.text === name);
+  if (!item) return null;
+  await win.call("post", { hwnd: icon.hwnd, msg: 0x0111, wparam: item.id }); // WM_COMMAND
+  return items.map(i => i.text).filter(Boolean);
+}
 /** The icons the Windows shell holds in the notification area for the program's tray window (not just that the window exists). */
 async function trayIconsOf(pid) {
   let n = 0;
@@ -545,6 +621,10 @@ const serverDir = () => path.join(path.dirname(EXE), "server");
  *   kind "slow":  listens only after `delayMs`, then answers health like Job Hound
  *   kind "busy":  answers at once with `running` tasks under way
  *   kind "fails": prints a few lines and exits with code 1
+ *   kind "opens": answers at once, having started the programs in `starts`
+ *                 ([program, ...arguments]; a name alone is one in this
+ *                 folder), whose process ids it writes to started.json in the
+ *                 data folder; with `stays` it does not stop when it is told to
  * Like the real server, "slow" and "busy" write run.json into their data
  * folder once they listen and prove each nonce with its secret: the program
  * takes no server as its own until it does. They say health API 2 (the only
@@ -552,7 +632,7 @@ const serverDir = () => path.join(path.dirname(EXE), "server");
  * window to (/open and /open/<ticket>) with a 303 to the start: they check no
  * ticket and need no key file.
  */
-function standIn(r, kind, { delayMs = 0, running = 0 } = {}) {
+function standIn(r, kind, { delayMs = 0, running = 0, starts = [], stays = false } = {}) {
   const dir = path.join(r.base, `stand-in-${kind}`);
   fs.mkdirSync(path.join(dir, "apps", "server", "src"), { recursive: true });
   const node = path.join(dir, "node.exe");
@@ -574,6 +654,18 @@ const port = Number(process.env.JOB_HOUND_PORT);
 const secret = crypto.randomBytes(32).toString("hex");
 const proof = n => (/^[0-9a-fA-F]{32,128}$/.test(n || "") ? crypto.createHmac("sha256", Buffer.from(secret, "hex")).update(n, "ascii").digest("hex") : undefined);
 console.log("stand-in server: listening in ${delayMs} ms");
+const programs = ${JSON.stringify(starts)};
+if (programs.length) {
+  const { spawn } = await import("node:child_process");
+  const pids = programs.map(([program, ...args]) => {
+    // Node ends its own children with itself. What an AI program opens is not
+    // one of them, and no "detached" program is either.
+    const child = spawn(path.resolve(process.cwd(), program), args, { stdio: "ignore", cwd: path.parse(process.cwd()).root, detached: true });
+    child.unref();
+    return child.pid;
+  });
+  fs.writeFileSync(path.join(process.env.JOB_HOUND_DATA_DIR, "started.json"), JSON.stringify(pids));
+}
 setTimeout(() => {
   http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -594,13 +686,49 @@ setTimeout(() => {
     console.log("stand-in server: listening on " + port);
   });
 }, ${delayMs});
-const bye = () => { console.log("stand-in server: stdin closed, stopping"); process.exit(0); };
+const bye = () => {
+  if (${stays}) return;
+  console.log("stand-in server: stdin closed, stopping");
+  process.exit(0);
+};
 process.stdin.on("end", bye);
 process.stdin.on("close", bye);
 process.stdin.resume();
 `;
   fs.writeFileSync(path.join(dir, "apps", "server", "src", "index.mjs"), body);
   return dir;
+}
+
+/**
+ * The program's own server files, started by this script rather than by the
+ * program, on `data` and `port`. What it prints is kept in `output`. It ends
+ * with this script (JOB_HOUND_EXIT_WITH_PARENT).
+ */
+function outsideServer(data, port, { node = path.join(serverDir(), "node.exe") } = {}) {
+  const dir = serverDir();
+  const child = spawn(node, [path.join(dir, "apps", "server", "src", "index.mjs")], {
+    cwd: dir,
+    env: { ...cleanEnv(process.env, REPO), JOB_HOUND_PORT: String(port), JOB_HOUND_DATA_DIR: data, JOB_HOUND_EXIT_WITH_PARENT: "1" },
+    stdio: ["pipe", "pipe", "pipe"], windowsHide: true
+  });
+  started.add(child);
+  child.output = "";
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8");
+    stream.on("data", d => { child.output = (child.output + d).slice(-200000); });
+  }
+  child.stdin.on("error", () => {});
+  child.done = new Promise(resolve => {
+    child.once("exit", code => resolve({ code }));
+    child.once("error", err => resolve({ code: null, error: err.message }));
+  });
+  return child;
+}
+
+/** Stop it the way the program stops its own: its stdin ends. */
+async function stopOutside(child) {
+  child.stdin.end();
+  if (!(await Promise.race([child.done, sleep(8000).then(() => null)]))) await taskkill(child.pid, true);
 }
 
 /** Something that is not Job Hound, holding a port. */
@@ -636,6 +764,8 @@ const refused = new Set();
 
 function watch(context) {
   const pageUrl = p => { try { return p?.url() || ""; } catch { return ""; } };
+  // A service worker's own request has no frame, and asking for it throws.
+  const pageOf = request => { try { return pageUrl(request.frame()?.page()); } catch { return ""; } };
   context.on("console", m => {
     const t = m.type();
     if (t !== "error" && t !== "warning") return;
@@ -647,10 +777,10 @@ function watch(context) {
     // The live feed is cut when the page reloads or the window closes.
     if (/ERR_ABORTED/.test(why) && /\/api\/events/.test(r.url())) return;
     if (/ERR_ABORTED/.test(why) && [...refused].some(u => r.url().startsWith(u))) return;
-    issues.push({ phase, kind: "request failed", text: `${r.method()} ${r.url()} ${why}`, page: pageUrl(r.frame()?.page()) });
+    issues.push({ phase, kind: "request failed", text: `${r.method()} ${r.url()} ${why}`, page: pageOf(r) });
   });
   context.on("response", r => {
-    if (r.status() >= 400) issues.push({ phase, kind: `HTTP ${r.status()}`, text: `${r.request().method()} ${r.url()}`, page: pageUrl(r.frame()?.page()) });
+    if (r.status() >= 400) issues.push({ phase, kind: `HTTP ${r.status()}`, text: `${r.request().method()} ${r.url()}`, page: pageOf(r.request()) });
   });
 }
 
@@ -727,7 +857,7 @@ const C = {
   buttons: "the toolbar's buttons respond (Priorities, Table view, Expand all, Edit scores, Profile, Help, Research prompt, Import)",
   exportFile: "the export downloads (to the test download folder) with the roles in it",
   flood: "a page that starts a dozen downloads by script gets at most 3; the rest are refused and logged",
-  agent: "the ⚙ Agent panel shows its AI providers & models and Phone access sections",
+  agent: "the Agent panel shows its section on AI providers & models and the one on other devices",
   link: "a link to another site opens in the default browser and the window stays on the app",
   useErrors: "no script errors or failed requests while the app is used",
   close: "closing the window keeps Job Hound running in the tray",
@@ -748,6 +878,37 @@ const C = {
   problem: "a server that cannot start: the problem page shows why and the server's last lines",
   problemButtons: "the problem page's Try again and Quit buttons work",
   quitAsks: "quitting while a task runs asks first; Keep running keeps it, Quit quits",
+  connectLink: "on this computer's own list the page is told that the program can connect (window.__JH_DESKTOP__.connect), and going to /desktop/connect opens the connect page while the app stays open",
+  connectAsks: "connecting while a task runs on this computer asks first; Keep running keeps everything as it was",
+  connectPage: "connect: the address and code typed into the connect page open the main computer's pairing page with the code filled in",
+  connectPair: "connect: Pair lets the window in and its roles show; the code is in no log and not in desktop.json",
+  connectAdd: "connected: a role added in the window arrives in the main computer's data, with no script errors on the way",
+  connectNoShell: "connected: the main computer's page has no __JH_DESKTOP__ and can call no command of the program",
+  connectOpen: "connected: /open and a new window on the main computer's address are refused; the window stays and no browser opens",
+  connectAlone: "connected: this computer's own server is stopped and none runs; its run.json is gone and its data folder is not touched",
+  connectHidden: "connected: --hidden opens no window although the main computer answers, and starts no server",
+  connectAway: "connected, main computer off: a restart shows the page that says it cannot be reached, and starts no server here",
+  connectBack: "connected: once the main computer is on again the app returns by itself, still paired",
+  connectClose: "connected: closing the window sends a notice that speaks of no searches; opened again with the main computer off, the page that says so comes",
+  connectOwn: "Use this computer on its own: asks first; Stay connected changes nothing; then this computer's own list is back, unchanged",
+  connectQuit: "connected: --quit ends the program with its window open, in the tray only, and on the page that says the main computer cannot be reached",
+  connectBroken: "a connect value that cannot be used: the connect page says so, no server starts here, the settings and the data folder stay as they are, and --quit ends the program",
+  unread: "desktop.json cannot be read: the problem page offers Use this computer on its own; Not now changes nothing; when the file cannot be written either the page says so; when it can, this computer's own list opens",
+  missedServer: "a Job Hound server the program did not start, whose run.json is gone: connecting is refused while it runs, and goes through once it is stopped",
+  unreadServer: "desktop.json cannot be read and a Job Hound server the program did not start runs here: connecting is refused",
+  leftQuit: "a browser opened from the server (as a sign-in does) stays open after --quit, and a helper of Job Hound's own that outlived the server is gone",
+  leftBadly: "a server that does not stop when told: on quit the programs it was running end, the browser with a window stays",
+  leftConnect: "connecting leaves such a browser open too; the server started here afterwards still ends with the program, killed or not",
+  stranger: "a Tailscale address that this computer's Tailscale does not carry is refused at once, typed or saved, and the page that says so stays",
+  homeWarn: "a home address asks once before it opens (not encrypted), and desktop.json then says that the user went on with it",
+  homeSaved: "a saved home address without that is not opened: the page says why, and nothing is asked there; Change address, Connect, Connect anyway opens it",
+  cancelAsking: "Cancel while the connect page is connecting: the page goes, and an answer that comes afterwards changes nothing",
+  cancelQuestion: "closing the connect page while the question about a running task is up: Connect in that question changes nothing any more",
+  noPage: "a main computer that answers but never sends its page: the page is asked for once more, then the page that says it cannot be reached comes; it opens by itself later",
+  slowPage: "a page that has begun to come is not given up on, however long the rest takes",
+  trayAddress: "connected and open: the tray menu has Change address…, which opens the connect page with the address filled in, and Cancel goes back to the app",
+  focusKept: "the main computer comes back while the user types in another program: the window shows, and the focus stays where it was",
+  focusTaken: "the main computer comes back while the page that says it cannot be reached has the focus: the app's window takes it",
   install: "the installer installs silently into the chosen folder",
   uninstall: "uninstalling removes the program's folder, its shortcuts and its uninstall entry"
 };
@@ -757,6 +918,22 @@ const ROLES = [
   { company: "Check Labs", role: "Manufacturing Engineer", loc: "Example City", salary: "$110K" },
   { company: "Sample Works", role: "Quality & Food Safety Engineer II", loc: "Anytown", salary: "" }
 ];
+
+/** Type a role in by hand, as a person does (no link, so no lookup task starts). */
+async function typeRole(page, role) {
+  await page.click("#addbtn");
+  await page.waitForSelector("#a-add", { timeout: 5000 });
+  await page.click("details.addmanual > summary");
+  await page.fill("#a-co", role.company);
+  await page.fill("#a-role", role.role);
+  await page.fill("#a-loc", role.loc);
+  if (role.salary) await page.fill("#a-sal", role.salary);
+  await page.click("#a-add");
+  await page.waitForSelector("#a-add", { state: "detached", timeout: 5000 });
+}
+
+/** The question the program asks now (a task dialog of its own); undefined when none comes. */
+const questionOf = async pid => (await waitFor(async () => (await windowsOf(pid)).find(w => w.visible && w.cls === "#32770"), 10000, 300))?.value;
 
 async function mainRun(opts) {
   plan(C.start, C.keyless, C.loadErrors, C.noShell, C.dialogs, C.wizard, C.sw, C.roles, C.feed, C.buttons, C.exportFile, C.flood, C.agent, C.link, C.useErrors,
@@ -960,17 +1137,7 @@ async function mainRun(opts) {
     // ---- roles, typed in by hand (no link, so no lookup task starts)
     let ids = {};
     await check(C.roles, async () => {
-      for (const role of ROLES) {
-        await page.click("#addbtn");
-        await page.waitForSelector("#a-add", { timeout: 5000 });
-        await page.click("details.addmanual > summary");
-        await page.fill("#a-co", role.company);
-        await page.fill("#a-role", role.role);
-        await page.fill("#a-loc", role.loc);
-        if (role.salary) await page.fill("#a-sal", role.salary);
-        await page.click("#a-add");
-        await page.waitForSelector("#a-add", { state: "detached", timeout: 5000 });
-      }
+      for (const role of ROLES) await typeRole(page, role);
       const stored = await waitFor(async () => {
         const { rows } = await api(port, "/api/jobs", { data: r.data });
         const found = {};
@@ -1029,25 +1196,27 @@ async function mainRun(opts) {
       };
       const toggles = [
         ["Priorities", "#wbtn", () => document.getElementById("wpanel").classList.contains("open")],
-        ["Table view", "#viewToggle", () => getComputedStyle(document.getElementById("tableWrap")).display !== "none"],
-        ["Expand all", "#expandToggle", () => document.querySelectorAll("#cards .card.open").length === document.querySelectorAll("#cards .card").length],
-        ["Edit scores", "#editScores", () => document.getElementById("editScores").getAttribute("aria-pressed") === "true"]
+        ["Show map", "#mapToggle", () => !document.getElementById("mapWrap").hidden],
+        ["Expand all", "#expandToggle", () => document.querySelectorAll("#cards .card.open").length === document.querySelectorAll("#cards .card").length, true]
       ];
-      const modals = [["Profile", "#profilebtn", false], ["Help & glossary", "#helpbtn", true], ["Research prompt", "#promptbtn", true], ["Import data", "#importbtn", true]];
-      const good = [], dead = [];
-      for (const [name, sel, state] of toggles) {
-        const before = await page.evaluate(state);
+      const press = async (sel, inMenu) => {
+        if (inMenu && !(await page.evaluate(() => document.getElementById("moremenu").open))) await page.click("#moremenu > summary");
         await page.click(sel);
+      };
+      const modals = [["Profile", "#profilebtn", false], ["Help and glossary", "#helpbtn", true], ["Research prompt", "#promptbtn", true], ["Import data", "#importbtn", true]];
+      const good = [], dead = [];
+      for (const [name, sel, state, inMenu] of toggles) {
+        const before = await page.evaluate(state);
+        await press(sel, inMenu);
         await sleep(300);
         const after = await page.evaluate(state);
         if (after === before) { dead.push(`${name} changed nothing`); continue; }
-        await page.click(sel);
+        await press(sel, inMenu);
         await sleep(300);
         (await page.evaluate(state)) === before ? good.push(name) : dead.push(`${name} did not switch back`);
       }
       for (const [name, sel, inMenu] of modals) {
-        if (inMenu && !(await page.evaluate(() => document.getElementById("moremenu").open))) await page.click("#moremenu > summary");
-        await page.click(sel);
+        await press(sel, inMenu);
         const opened = await page.waitForFunction(() => document.getElementById("overlay")?.classList.contains("open"), null, { timeout: 5000 }).then(() => true, () => false);
         opened ? good.push(name) : dead.push(`${name} opened nothing`);
         await closeOverlay();
@@ -1098,7 +1267,7 @@ async function mainRun(opts) {
         `${saved} of 12 saved; ${refusedLine ? `log: "${refusedLine.value.slice(25)}"` : "no refusal in the log"}; the window stayed on ${page.url()}`);
     });
 
-    // ---- the ⚙ Agent panel
+    // ---- the Agent panel
     await check(C.agent, async () => {
       await page.click("#agentbtn");
       await page.waitForSelector("#pv-section", { timeout: 20000 });
@@ -1376,14 +1545,7 @@ async function attachRun() {
   const r = newRun("attach");
   const port = await freePort();
   say(`attach run: a Job Hound server started outside the program on port ${port}`);
-  const dir = serverDir();
-  const outsideEnv = { ...cleanEnv(process.env, REPO), JOB_HOUND_PORT: String(port), JOB_HOUND_DATA_DIR: r.data, JOB_HOUND_EXIT_WITH_PARENT: "1" };
-  const outside = spawn(path.join(dir, "node.exe"), [path.join(dir, "apps", "server", "src", "index.mjs")], {
-    cwd: dir, env: outsideEnv, stdio: ["pipe", "ignore", "ignore"], windowsHide: true
-  });
-  started.add(outside);
-  outside.stdin.on("error", () => {});
-  outside.done = new Promise(resolve => outside.once("exit", code => resolve({ code })));
+  const outside = outsideServer(r.data, port);
   let shell = null;
   const env = envFor(r, { port });
   try {
@@ -1406,8 +1568,7 @@ async function attachRun() {
     });
   } finally {
     await quitProgram(r, shell, env);
-    outside.stdin.end();
-    if (!(await Promise.race([outside.done, sleep(8000).then(() => null)]))) await taskkill(outside.pid, true);
+    await stopOutside(outside);
   }
 }
 
@@ -1426,14 +1587,7 @@ async function notOursRun() {
   const port = await freePort();
   const cdp = await freePort();
   say(`another account's server run: a Job Hound server with another data folder on port ${port}, the program's preferred port`);
-  const dir = serverDir();
-  const otherEnv = { ...cleanEnv(process.env, REPO), JOB_HOUND_PORT: String(port), JOB_HOUND_DATA_DIR: otherData, JOB_HOUND_EXIT_WITH_PARENT: "1" };
-  const other = spawn(path.join(dir, "node.exe"), [path.join(dir, "apps", "server", "src", "index.mjs")], {
-    cwd: dir, env: otherEnv, stdio: ["pipe", "ignore", "ignore"], windowsHide: true
-  });
-  started.add(other);
-  other.stdin.on("error", () => {});
-  other.done = new Promise(resolve => other.once("exit", code => resolve({ code })));
+  const other = outsideServer(otherData, port);
   let shell = null;
   const env = envFor(r, { port, cdp });
   const ownRun = path.join(r.data, "run.json");
@@ -1471,8 +1625,7 @@ async function notOursRun() {
     });
   } finally {
     await quitProgram(r, shell, env);
-    other.stdin.end();
-    if (!(await Promise.race([other.done, sleep(8000).then(() => null)]))) await taskkill(other.pid, true);
+    await stopOutside(other);
   }
 }
 
@@ -1559,14 +1712,13 @@ async function quitAsksRun() {
     await check(C.quitAsks, async () => {
       const h = await jobHoundAnswers(port);
       if (!h) return failed(C.quitAsks, "the stand-in server did not answer");
-      const dialog = async () => (await waitFor(async () => (await windowsOf(shell.pid)).find(w => w.visible && w.cls === "#32770"), 10000, 300))?.value;
       const gone = hwnd => waitFor(async () => !(await windowsOf(shell.pid)).some(w => w.visible && w.hwnd === hwnd), 8000, 200);
       const answered = what => r.log("desktop.log").split("\n").filter(l => l.includes(`the quit question was answered: ${what}`)).length;
       const cancelled = () => r.log("desktop.log").split("\n").filter(l => l.includes("quit cancelled")).length;
       const ask = async () => {
         const q = startProgram(env, ["--quit"]);
         await waitExit(q, 10000);
-        return dialog();
+        return questionOf(shell.pid);
       };
       // Each answer the way a person gives it: the two buttons by their names, and the window's close box.
       const tried = [];
@@ -1605,10 +1757,1088 @@ async function quitAsksRun() {
   }
 }
 
+// ---------- another computer's Job Hound ----------
+
+const role = (id, company, title) => ({ id, company, role: title, loc: "Remote", salary: "" });
+const ROLES_THERE = [role("verify-there-1", "Main Computer Works", "Test Engineer"), role("verify-there-2", "Other List Labs", "Process Engineer")];
+const TYPED_THERE = role("", "Typed While Connected", "Controls Engineer");
+const ROLE_HERE = role("verify-here-1", "Only On This Computer", "Design Engineer");
+const jobRows = roles => ({ rows: roles.map(({ id, ...payload }) => ({ id, payload, updated_at: new Date().toISOString(), deleted: false })) });
+
+/** Whether the page shows a role of each of these companies, waited for. */
+const showsRoles = (page, roles, ms = 15000) => waitFor(() => page.evaluate(names => {
+  const text = document.getElementById("cards")?.textContent || "";
+  return names.every(n => text.includes(n));
+}, roles.map(x => x.company)), ms, 150);
+const shellPage = name => url => url.startsWith(`http://tauri.localhost/${name}`);
+
+/** Each file under `dir` → its time and contents, to see later whether anything was written there. */
+function folderState(dir) {
+  const state = new Map();
+  // One that cannot be read is in use (a server holds its run.lock that way).
+  const what = p => {
+    try { return `${fs.statSync(p).mtimeMs} ${crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")}`; }
+    catch (e) { return `not readable (${e.code})`; }
+  };
+  const walk = d => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { state.set(path.relative(dir, p), "folder"); walk(p); }
+      else state.set(path.relative(dir, p), what(p));
+    }
+  };
+  walk(dir);
+  return state;
+}
+const changedFiles = (before, after) => [...new Set([...before.keys(), ...after.keys()])].filter(k => before.get(k) !== after.get(k));
+
+/**
+ * The stand-in for the user's main computer: a real server from the program's
+ * own server files, with a data folder and a port of its own. on() and off()
+ * start and stop it; the data, the port and its phone access setting stay.
+ * It is run by the Node that runs this script rather than the copy beside the
+ * program: Windows asks the user about every program file that listens on a
+ * network for the first time, and an installed copy's Node is a new file.
+ */
+async function mainComputer(data) {
+  fs.mkdirSync(data, { recursive: true });
+  const port = await freePort();
+  const runs = [];
+  return {
+    port,
+    api: (pathname, o = {}) => api(port, pathname, { ...o, data }),
+    said: () => runs.map(x => x.output).join("\n"),
+    async on() {
+      runs.push(outsideServer(data, port, { node: process.execPath }));
+      if (!(await jobHoundAnswers(port)) || !(await runFileNames(data, port))) throw new Error("the main computer's server did not start");
+    },
+    async off() {
+      const last = runs.at(-1);
+      if (last && last.exitCode === null) await stopOutside(last);
+    }
+  };
+}
+
+/** The program's web view while its windows come and go: the last one to close takes the debugging connection with it, so it is made again when it is gone. */
+function viewOf(cdp) {
+  let browser = null;
+  return {
+    /** The first page whose address passes `test`, within `ms`; null when none comes. */
+    async page(test, ms) {
+      const found = await waitFor(async () => {
+        if (!browser?.isConnected()) {
+          browser = null;
+          if (!(await cdpUp(cdp))) return null;
+          browser = await connect(cdp);
+        }
+        return pages(browser).find(p => !p.isClosed() && test(p.url()));
+      }, ms, 100);
+      return found?.value || null;
+    }
+  };
+}
+
+async function connectRuns() {
+  phase = "connect";
+  await connectRun();
+  await connectBrokenRun();
+}
+
+async function connectRun() {
+  const withMain = [C.connectPage, C.connectPair, C.connectAdd, C.connectNoShell, C.connectOpen, C.connectAlone, C.connectHidden, C.connectAsks,
+    C.connectAway, C.connectBack, C.connectClose, C.connectOwn, C.connectQuit];
+  plan(C.connectLink, ...withMain);
+  const r = newRun("connect");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp });
+  const appUrl = `http://127.0.0.1:${port}/`;
+  const view = viewOf(cdp);
+  const main = await mainComputer(path.join(r.base, "main-computer"));
+  const log = () => r.log("desktop.log").split("\n");
+  const logged = text => log().filter(l => l.includes(text)).length;
+  say(`connect run: port ${port}; the main computer is a server of its own on port ${main.port}`);
+  let shell = null;
+
+  const quits = [];
+  const quit = async where => {
+    await waitExit(startProgram(env, ["--quit"]), 10000);
+    const sx = await waitExit(shell, 15000);
+    quits.push({ good: sx?.code === 0, text: `${where}: ${sx ? `exit ${sx.code} in ${sx.ms} ms` : "still running after 15 s"}` });
+    if (!sx) await taskkill(shell.pid, true);
+  };
+  // What there is of a server of this computer's own although the program is
+  // connected (nothing, if all is well). `untouched`: folderState of the data
+  // folder when its server had just been stopped.
+  let untouched = null;
+  const ownServer = async () => {
+    const signs = [];
+    const nodes = await nodeChildren(shell.pid);
+    if (nodes.length) signs.push(`${nodes.length} node processes under the program`);
+    if (await health(port, { ms: 700 })) signs.push(`a server answers on this computer's port ${port}`);
+    if (fs.existsSync(path.join(r.data, "run.json"))) signs.push("run.json is in its data folder");
+    const changed = changedFiles(untouched, folderState(r.data));
+    if (changed.length) signs.push(`its data folder changed (${changed.join(", ")})`);
+    const starts = logged("started the server: pid");
+    if (starts !== 1) signs.push(`desktop.log has ${starts} server starts, not the one from before connecting`);
+    return signs;
+  };
+  const none = signs => (signs.length ? `this computer's own server: ${signs.join(", ")}` : "no server, run.json or write in this computer's data folder");
+
+  try {
+    await main.on();
+    await main.api("/api/jobs", { method: "POST", body: jobRows(ROLES_THERE) });
+
+    // ---- this computer's own list first
+    shell = startProgram(env);
+    const own = await view.page(appAt(appUrl), 35000);
+    if (!own) throw new Error("the app never loaded in the window");
+    await runFileNames(r.data, port);
+    await api(port, "/api/jobs", { method: "POST", data: r.data, body: jobRows([ROLE_HERE]) });
+    if (!(await showsRoles(own, [ROLE_HERE]))) throw new Error("this computer's own role never showed");
+    const rowsHere = async () => JSON.stringify((await api(port, "/api/jobs", { data: r.data })).rows);
+    let connectPage = null;
+    await check(C.connectLink, async () => {
+      const word = await own.evaluate(() => {
+        window.__jhVerifyMarker = 1;
+        return { connect: window.__JH_DESKTOP__?.connect, frozen: Object.isFrozen(window.__JH_DESKTOP__) };
+      });
+      await own.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+      connectPage = await view.page(shellPage("connect.html"), 10000);
+      const heading = connectPage ? await connectPage.textContent("h1", { timeout: 5000 }).catch(() => "") : "";
+      const stayed = own.url() === appUrl && (await own.evaluate(() => window.__jhVerifyMarker === 1));
+      verdict(C.connectLink, word.connect === true && word.frozen && heading === "Open Job Hound from your main computer" && stayed,
+        `__JH_DESKTOP__.connect ${word.connect}${word.frozen ? " (frozen)" : ", NOT frozen"}; ${connectPage ? `the connect page opened ("${heading}")` : "no connect page came"}; ` +
+        `the app's window ${stayed ? "stayed as it was" : `did NOT stay (${own.url()})`}`);
+    });
+
+    // ---- phone access on the main computer, on the Tailscale address it finds itself
+    const remote = await main.api("/api/remote", { method: "PUT", body: { enabled: true, bind: "tailscale" } });
+    const address = remote.addresses.find(a => a.kind === "tailscale")?.address;
+    if (!address) {
+      for (const name of withMain) notChecked(name, "needs a Tailscale address of this computer's, and there is none (Tailscale is not running or not installed)");
+      return;
+    }
+    if (!remote.listening.includes(address)) throw new Error(`the main computer's server does not listen on its Tailscale address: ${remote.message}`);
+    if (!connectPage) throw new Error("there is no connect page to go on with");
+    const there = `http://${address}:${main.port}/`;
+    const saved = () => r.settings()?.connect;
+    const setHere = () => JSON.stringify(saved()) === JSON.stringify({ url: there.slice(0, -1) });
+    const atMain = url => url.startsWith(there) && !new URL(url).pathname.startsWith("/pair");
+
+    // ---- connect and pair
+    const listHere = await rowsHere();
+    const { code } = await main.api("/api/pair/start", { method: "POST" });
+    let paired = null;
+    await check(C.connectPage, async () => {
+      // The picture first: it writes over the address in the page's own field.
+      await connectPage.fill("#address", `${address}:${main.port}`);
+      await connectPage.fill("#code", "123 456");
+      await shot(connectPage, "9-connect-page.png");
+      await connectPage.fill("#address", `${address}:${main.port}`);
+      await connectPage.fill("#code", `${code.slice(0, 3)} ${code.slice(3)}`);
+      const t = Date.now();
+      await connectPage.click("#connect");
+      const pairing = await view.page(url => url.startsWith(`${there}pair`), 20000);
+      const ms = Date.now() - t;
+      if (!pairing) return failed(C.connectPage, `no pairing page came; the connect page says "${await connectPage.textContent("#status", { timeout: 1000 }).catch(() => "(gone)")}"`);
+      paired = pairing;
+      const filled = await waitFor(() => pairing.evaluate(want => document.getElementById("code")?.value === want, code), 5000);
+      const bare = await waitFor(() => pairing.url() === `${there}pair`, 3000);
+      const gone = await waitFor(async () => (await visibleAppWindows(shell.pid)).length === 1, 5000, 200);
+      // Its server is stopped before the window goes to the main computer.
+      untouched = folderState(r.data);
+      await shot(pairing, "10-pairing-page.png");
+      verdict(C.connectPage, !!filled && !!bare && !!gone && setHere(),
+        `the pairing page of the main computer came ${ms} ms after Connect; its code field ${filled ? "holds the code" : "does NOT hold the code"}; ` +
+        `the window's address ${bare ? "no longer has it" : "STILL has it"}; ${gone ? "one window left" : "the connect page did not go"}; desktop.json ${setHere() ? "has the address" : `has connect ${JSON.stringify(saved())}`}`);
+    });
+    if (!paired || !untouched) throw new Error("the window never came to the main computer's pairing page");
+
+    await check(C.connectPair, async () => {
+      await paired.click("#pair");
+      const page = await view.page(atMain, 15000);
+      const shown = page && (await showsRoles(page, ROLES_THERE));
+      const { devices } = await main.api("/api/devices");
+      const written = { "desktop.log": r.log("desktop.log"), "server.log": r.log("server.log"), "the main server's output": main.said(), "desktop.json": readText(path.join(r.config, "desktop.json")) };
+      const digits = new RegExp(`(?<!\\d)${code.slice(0, 3)}\\s?${code.slice(3)}(?!\\d)|code=`);
+      const found = Object.entries(written).filter(([, text]) => digits.test(text)).map(([name]) => name);
+      const empty = Object.entries(written).filter(([name, text]) => !text && name !== "server.log").map(([name]) => name);
+      verdict(C.connectPair, !!shown && devices.length === 1 && !found.length && !empty.length,
+        `${shown ? `the main computer's ${ROLES_THERE.length} roles show` : page ? "the app came, but its roles did NOT show" : `Pair did not open the app ("${await paired.textContent("#message", { timeout: 1000 }).catch(() => "")}")`}; ` +
+        `the main computer lists ${devices.length} device${devices.length === 1 ? "" : "s"}; ${found.length ? `the code is in ${found.join(", ")}` : `the code is not in ${Object.keys(written).join(", ")}`}${empty.length ? ` (but nothing could be read of ${empty.join(", ")})` : ""}`);
+      paired = page;
+    });
+    if (!paired) throw new Error("the window was not let in by the main computer");
+
+    await check(C.connectAdd, async () => {
+      await typeRole(paired, TYPED_THERE);
+      const t = Date.now();
+      const arrived = await waitFor(async () => (await main.api("/api/jobs")).rows.some(x => !x.deleted && x.payload?.company === TYPED_THERE.company), 15000, 200);
+      const shown = await showsRoles(paired, [...ROLES_THERE, TYPED_THERE], 5000);
+      await shot(paired, "11-connected.png");
+      const errors = issues.filter(i => i.kind === "script error" && i.page.startsWith(there));
+      verdict(C.connectAdd, !!arrived && !!shown && !errors.length,
+        `${arrived ? `in the main computer's GET /api/jobs ${Date.now() - t} ms after Add` : "it never reached the main computer"}; ${shown ? "the window shows it beside the others" : "the window does NOT show it"}; script errors in it: ${errors.length ? describeIssues(errors) : "none"}`);
+    });
+
+    await check(C.connectNoShell, async () => {
+      const g = await paired.evaluate(async () => {
+        const out = { word: typeof window.__JH_DESKTOP__, tauri: typeof window.__TAURI__, calls: {} };
+        const ipc = window.__TAURI_INTERNALS__;
+        if (typeof ipc?.invoke !== "function") return out;
+        // Every command of the program's own. Were one let through, it would
+        // still see for itself that no page of the program calls it.
+        for (const cmd of ["retry", "open_log_folder", "quit", "connect", "cancel_connect", "change_address", "use_this_computer", "main_computer", "plugin:app|version"]) {
+          out.calls[cmd] = await Promise.race([
+            ipc.invoke(cmd, { address: "", code: "", anyway: false }).then(() => "ALLOWED", e => `refused: ${String(e)}`),
+            new Promise(done => setTimeout(() => done("no answer in 5 s"), 5000))
+          ]);
+        }
+        return out;
+      });
+      const calls = Object.entries(g.calls);
+      const stopped = calls.filter(([, a]) => a.startsWith("refused: ") && !a.includes("Not allowed here."));
+      verdict(C.connectNoShell, g.word === "undefined" && g.tauri === "undefined" && stopped.length === calls.length,
+        `__JH_DESKTOP__ ${g.word}; __TAURI__ ${g.tauri}; ${calls.length ? `${stopped.length} of ${calls.length} commands refused before they ran (${calls[0][0]}: "${calls[0][1].slice(9, 90)}…")` : "the page has no way to call one"}` +
+        calls.filter(c => !stopped.includes(c)).map(([cmd, a]) => `; ${cmd}: ${a}`).join(""));
+    });
+
+    await check(C.connectOpen, async () => {
+      const browsers = () => logged("in the default browser");
+      const before = browsers();
+      await paired.evaluate(() => { window.__jhVerifyMarker = 1; });
+      const why = [];
+      const tries = [
+        ["/open", "refused a navigation in the window", "go"],
+        [`/open/${"0".repeat(64)}`, "refused a navigation in the window", "go"],
+        ["/", "refused a new window", "new window"]
+      ];
+      for (const [place, line, how] of tries) {
+        const n = logged(line);
+        await paired.evaluate(([to, window_]) => { setTimeout(() => { window_ ? window.open(to) : (location.href = to); }, 0); }, [place, how === "new window"]);
+        if (!(await waitFor(() => logged(line) > n, 5000))) why.push(`${how === "go" ? "going to" : "a new window for"} ${place}: no "${line}" in the log`);
+      }
+      await sleep(500);
+      const stayed = paired.url() === there && (await paired.evaluate(() => window.__jhVerifyMarker === 1));
+      const opened = browsers() - before;
+      const windows = (await visibleAppWindows(shell.pid)).length;
+      verdict(C.connectOpen, !why.length && stayed && !opened && windows === 1,
+        `${why.length ? why.join("; ") : "going to /open and to a ticket address, and a new window for /, each refused (log)"}; the window ${stayed ? "stayed as it was" : `did NOT stay (${paired.url()})`}; ` +
+        `visible windows: ${windows}; default browser ${opened ? "WAS asked to open a page" : "not asked"}`);
+    });
+
+    await check(C.connectAlone, async () => {
+      const signs = await ownServer();
+      const stop = log().find(l => /the server stopped by itself in \d+ ms \(exit code 0\)/.test(l));
+      verdict(C.connectAlone, !signs.length && !!stop, `${none(signs)}; ${stop ? `log: "${stop.slice(25)}"` : "no clean stop of its server in the log"}`);
+    });
+    await quit("window open");
+
+    // ---- as at sign-in, with the main computer there to be opened
+    await check(C.connectHidden, async () => {
+      const begun = logged("no server is started on this one");
+      shell = startProgram(env, ["--hidden"]);
+      const up = await waitFor(() => logged("no server is started on this one") > begun, 10000);
+      await sleep(3000);
+      const wins = await visibleAppWindows(shell.pid);
+      const icons = await trayIconsOf(shell.pid);
+      const signs = await ownServer();
+      verdict(C.connectHidden, !!up && !wins.length && icons === 1 && !signs.length && !shell.exited(),
+        `visible windows 3 s after the start: ${wins.length}; icons the Windows shell holds for the program's tray window: ${icons}; ${none(signs)}`);
+    });
+    await quit("in the tray only");
+
+    await connectAsks(`${address}:${main.port}`);
+
+    // ---- the main computer off
+    await main.off();
+    await check(C.connectAway, async () => {
+      const t = Date.now();
+      shell = startProgram(env);
+      const away = await awayPage(view);
+      const ms = Date.now() - t;
+      const named = away ? await away.textContent("#address").catch(() => "") : "";
+      if (away) await shot(away, "12-unreachable-page.png");
+      const signs = await ownServer();
+      verdict(C.connectAway, !!away && named === `${address}:${main.port}` && !signs.length,
+        `${away ? `"Can't reach your main computer" after ${ms} ms, naming ${named}` : "the page never came"}; ${none(signs)}`);
+    });
+    await quit("on the page that says it cannot be reached");
+
+    let back = null;
+    await check(C.connectBack, async () => {
+      shell = startProgram(env);
+      if (!(await awayPage(view))) return failed(C.connectBack, "the page that says it cannot be reached never came");
+      await main.on();
+      const t = Date.now();
+      const page = await view.page(url => url.startsWith(there), 20000);
+      const ms = Date.now() - t;
+      const shown = page && atMain(page.url()) && (await showsRoles(page, [...ROLES_THERE, TYPED_THERE]));
+      const windows = (await visibleAppWindows(shell.pid)).length;
+      if (shown) back = page;
+      verdict(C.connectBack, !!shown && windows === 1,
+        `${page ? `the window opened ${new URL(page.url()).pathname} of the main computer ${ms} ms after its server answered again` : "nothing came within 20 s"}; its roles ${shown ? "show" : "do NOT show"}; visible windows: ${windows}`);
+    });
+
+    await check(C.connectClose, async () => {
+      if (!back) return failed(C.connectClose, "the app was not back, so there is no window to close");
+      const w = (await visibleAppWindows(shell.pid))[0];
+      await closeWindow(w.hwnd);
+      const gone = await waitFor(async () => !(await visibleAppWindows(shell.pid)).length, 8000, 200);
+      const notice = (await waitFor(() => log().find(l => l.includes("notification: Job Hound is still running")), 3000))?.value || "";
+      await main.off();
+      const second = await waitExit(startProgram(env), 10000);
+      const away = await awayPage(view);
+      verdict(C.connectClose, !!gone && !!notice && !/search/i.test(notice) && second?.code === 0 && !!away && !shell.exited(),
+        `window gone: ${!!gone}; ${notice ? `log: "${notice.slice(25)}"` : "no notice in the log"}; started again: ${away ? "the page that says the main computer cannot be reached" : "that page did NOT come"}`);
+    });
+
+    // ---- back to this computer's own list
+    await check(C.connectOwn, async () => {
+      const page = await awayPage(view);
+      if (!page) return failed(C.connectOwn, "the page with Use this computer on its own is not there");
+      const ask = async name => {
+        await page.click("#own");
+        const q = await questionOf(shell.pid);
+        if (!q) return "";
+        const texts = asList(await win.call("texts", { hwnd: q.hwnd })).join(" / ");
+        const pressed = await win.call("press", { hwnd: q.hwnd, name });
+        return pressed?.found ? texts : "";
+      };
+      const answered = name => waitFor(() => logged(`asked to use this computer on its own (a page of the program): ${name}`) > 0, 5000);
+      const first = await ask("Stay connected");
+      const stayed = first && (await answered("Stay connected"));
+      await sleep(500);
+      const signs = await ownServer();
+      const kept = !!stayed && setHere() && !signs.length;
+      const second = kept ? await ask("Use on its own") : "";
+      const chosen = second && (await answered("Use on its own"));
+      const app = chosen ? await view.page(appAt(appUrl), 35000) : null;
+      const shown = app && (await showsRoles(app, [ROLE_HERE]));
+      const mixed = app ? await app.evaluate(names => names.filter(n => document.getElementById("cards").textContent.includes(n)), [...ROLES_THERE, TYPED_THERE].map(x => x.company)) : [];
+      const same = shown ? (await rowsHere()) === listHere : false;
+      const settings = r.settings();
+      const off = !!settings && !("connect" in settings);
+      if (app) await shot(app, "13-own-list-again.png");
+      verdict(C.connectOwn, first.includes("Use this computer on its own?") && kept && !!shown && !mixed.length && same && off,
+        `${first ? `the question starts "${first.split(" / ").find(x => x.includes("on its own?"))?.split(/[\r\n]/)[0] || first.slice(0, 60)}"` : "no question came"}; Stay connected: ${kept ? "nothing changed" : `NOT kept (${none(signs)})`}; ` +
+        `Use on its own: ${shown ? "the window shows this computer's list" : "this computer's list did NOT show"}; its rows are ${same ? "the same as before connecting" : "NOT the same as before"}; ` +
+        `${mixed.length ? `mixed in from the main computer: ${mixed.join(", ")}` : "none of the main computer's roles in it"}; connect ${off ? "gone from desktop.json" : "STILL in desktop.json"}`);
+    });
+    await check(C.connectQuit, async () => verdict(C.connectQuit, quits.length === 3 && quits.every(q => q.good), quits.map(q => q.text).join("; ")));
+  } catch (e) {
+    const why = e.message.split("\n")[0];
+    say(`the connect run stopped early: ${why}`);
+    // A run that ends before any check could say so is a failure too, not only checks that were not reached.
+    const mine = [C.connectLink, ...withMain];
+    const next = mine.find(name => !results.some(x => x.name === name));
+    if (next && !results.some(x => x.status === "FAILED" && mine.includes(x.name))) failed(next, why);
+  } finally {
+    await quitProgram(r, shell, env);
+    await main.off();
+  }
+}
+
+/** The page that says the main computer cannot be reached, once it says so (before that it says "Looking for…"). */
+async function awayPage(view) {
+  // Looked for anew each time. The end of a program is noticed a moment late
+  // here, so right after a restart the page found first can be the last one of
+  // the program that has just quit, which never answers.
+  let seen = "no such page";
+  const said = await waitFor(async () => {
+    const page = await view.page(shellPage("unreachable.html"), 500);
+    if (!page) { seen = "no such page"; return null; }
+    seen = "a page that does not answer";
+    const title = await page.textContent("#title", { timeout: 1000 });
+    const parts = await page.evaluate(() => ["checks", "off", "home", "else"].filter(id => !document.getElementById(id).hidden));
+    seen = `"${title}" with ${parts.join(", ") || "no part"} shown`;
+    return title === "Can't reach your main computer" && parts.includes("checks") ? page : null;
+  }, 30000, 150);
+  if (!said) say(`the page that says the main computer cannot be reached did not come; last seen: ${seen}`);
+  return said?.value || null;
+}
+
+/** Connect pressed while a task runs in this computer's own server (a stand-in that says so). `address`: the main computer's, which answers. */
+async function connectAsks(address) {
+  const r = newRun("connect-asks");
+  const port = await freePort();
+  const cdp = await freePort();
+  const view = viewOf(cdp);
+  const shell = startProgram(envFor(r, { port, cdp, serverDir: standIn(r, "busy", { running: 1 }) }));
+  try {
+    await check(C.connectAsks, async () => {
+      const app = await view.page(appAt(`http://127.0.0.1:${port}/`), 30000);
+      if (!app) return failed(C.connectAsks, "the stand-in's page never came");
+      await app.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+      const page = await view.page(shellPage("connect.html"), 10000);
+      if (!page) return failed(C.connectAsks, "no connect page came");
+      await page.fill("#address", address);
+      await page.click("#connect");
+      const q = await questionOf(shell.pid);
+      if (!q) return failed(C.connectAsks, `no question came; the page says "${await page.textContent("#status").catch(() => "(gone)")}"`);
+      const texts = asList(await win.call("texts", { hwnd: q.hwnd })).join(" / ");
+      const pressed = await win.call("press", { hwnd: q.hwnd, name: "Keep running" });
+      const said = (await waitFor(async () => { const s = await page.textContent("#status", { timeout: 1000 }); return s.startsWith("Not connected.") ? s : null; }, 8000))?.value || "";
+      const still = isJobHound(await health(port));
+      const saved = r.settings()?.connect;
+      verdict(C.connectAsks, texts.includes("A task is still running on this computer. Connecting stops it. Connect anyway?") && pressed?.found === true && !!said && still && saved === undefined && !app.isClosed(),
+        `the question read: "${texts}"; Keep running: ${said ? `the page says "${said}"` : "the page does NOT say that nothing changed"}; this computer's server ${still ? "still answers" : "STOPPED"}; desktop.json ${saved === undefined ? "has no connect" : "HAS a connect"}`);
+    });
+  } finally {
+    // Quitting would ask about the task again; that question is checked elsewhere.
+    await taskkill(shell.pid, true);
+    await waitExit(shell, 5000);
+  }
+}
+
+// ---------- a main computer that behaves badly
+
+/** A small stand-in for a main computer, in this script, on `address`: what it is asked, and how it answers. */
+async function pretendMain(address) {
+  const port = await freePort();
+  const waiting = [];
+  let server = null;
+  const main = {
+    port,
+    at: `http://${address}:${port}/`,
+    asked: [],
+    /** "answers" or "held" (until release()). */
+    health: "answers",
+    /** "answers", "never" or "slow" (it comes, but a script it names never does). */
+    page: "answers",
+    release() { for (const answer of waiting.splice(0)) answer(); },
+    pagesAsked: () => main.asked.filter(p => p === "/").length,
+    on: () => new Promise((resolve, reject) => {
+      server = http.createServer((req, res) => {
+        const { pathname } = new URL(req.url, "http://x");
+        main.asked.push(pathname);
+        const send = (type, body) => { res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
+        const health = () => send("application/json", JSON.stringify({ ok: true, app: "job-hound", api: 2 }));
+        if (pathname === "/api/health") main.health === "held" ? waiting.push(health) : health();
+        else if (pathname === "/" && main.page !== "never") {
+          send("text/html; charset=utf-8", "<!doctype html><meta charset=utf-8><title>Job Hound</title><body style='font:16px system-ui;padding:2em'><h1>Stand-in main computer</h1>" +
+            "<p>scripts/verify.mjs answers here.</p>" + (main.page === "slow" ? "<script src='/slow.js'></script>" : ""));
+        } else if (pathname === "/favicon.ico") { res.writeHead(404); res.end(); }
+      });
+      server.once("error", reject);
+      server.listen({ host: address, port }, resolve);
+    }),
+    off: () => new Promise(done => {
+      if (!server) return done();
+      server.close(() => done());
+      server.closeAllConnections();
+      server = null;
+    })
+  };
+  return main;
+}
+
+const NO_TAILSCALE = "needs a Tailscale address of this computer's, and there is none (Tailscale is not running or not installed)";
+const connectTo = (r, url, more = {}) => fs.writeFileSync(path.join(r.config, "desktop.json"), JSON.stringify({ connect: { url: url.replace(/\/$/, ""), ...more }, closeNoticeShown: true }));
+const saidBy = (page, id = "#status") => page.textContent(id, { timeout: 1000 }).catch(() => "");
+
+async function connectMoreRuns() {
+  phase = "connect-more";
+  await strangerRun();
+  await homeRun();
+  await cancelRun();
+  await noPageRun();
+  await focusRun();
+}
+
+async function strangerRun() {
+  plan(C.stranger);
+  const r = newRun("stranger");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp, serverDir: standIn(r, "busy") });
+  const view = viewOf(cdp);
+  // Tailscale gives no device an address in 100.115.92.0/23, so no peer has it.
+  const nobody = "100.115.92.10:8787";
+  let shell = startProgram(env);
+  try {
+    await check(C.stranger, async () => {
+      const app = await view.page(appAt(`http://127.0.0.1:${port}/`), 30000);
+      if (!app) return failed(C.stranger, "the stand-in's page never came");
+      await app.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+      const page = await view.page(shellPage("connect.html"), 10000);
+      if (!page) return failed(C.stranger, "no connect page came");
+      await page.fill("#address", nobody);
+      const t = Date.now();
+      await page.click("#connect");
+      const said = (await waitFor(async () => { const s = await saidBy(page); return s && !s.startsWith("Asking") ? s : null; }, 15000, 50))?.value || "";
+      const ms = Date.now() - t;
+      const typed = /^Tailscale (isn't connected on this computer|on this computer doesn't know)/.test(said) && ms < 2500 && r.settings()?.connect === undefined && isJobHound(await health(port));
+      await quitProgram(r, shell, env);
+      connectTo(r, `http://${nobody}`);
+      shell = startProgram(env);
+      const away = await view.page(shellPage("unreachable.html"), 20000);
+      const named = away && (await waitFor(async () => (await away.isVisible("#off")) || (await away.isVisible("#checks")), 10000));
+      const off = named && (await away.isVisible("#off"));
+      const why = r.log("desktop.log").split("\n").find(l => l.includes("cannot be opened:") && l.includes("anyone could answer there")) || "";
+      const stays = !(await view.page(url => url.startsWith(`http://${nobody}`), 6500));
+      verdict(C.stranger, typed && !!named && !!why && stays,
+        `typed: "${said}" after ${ms} ms, ${typed ? "nothing saved, this computer's server goes on" : "NOT as it should be"}; ` +
+        `saved: ${named ? `the page says ${off ? "that Tailscale isn't connected on this computer" : "that it cannot be reached"}` : "the page never came"}; ${why ? "the log says why" : "the log does NOT say why"}; after 6 s ${stays ? "still that page" : "the window WENT there"}`);
+    });
+  } finally {
+    await quitProgram(r, shell, env);
+  }
+}
+
+async function homeRun() {
+  plan(C.homeWarn, C.homeSaved);
+  if (!HOME_ADDRESS) {
+    for (const name of [C.homeWarn, C.homeSaved]) notChecked(name, "needs an address of this computer's on a home network, and there is none");
+    return;
+  }
+  const r = newRun("home");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp, serverDir: standIn(r, "busy") });
+  const view = viewOf(cdp);
+  const main = await pretendMain(HOME_ADDRESS);
+  let shell = null;
+  const connectHere = async (page, address) => {
+    if (address) await page.fill("#address", address);
+    await page.click("#connect");
+    const warned = await waitFor(async () => (await page.getAttribute("#status", "class", { timeout: 1000 })) === "warn", 10000);
+    const text = warned ? await saidBy(page) : "";
+    const before = JSON.stringify(r.settings()?.connect);
+    if (warned) await page.click("#connect");
+    const app = warned ? await view.page(url => url.startsWith(main.at), 15000) : null;
+    return { text, before, app };
+  };
+  const accepted = () => { const c = r.settings()?.connect; return c?.url === main.at.slice(0, -1) && c.homeNetworkAccepted === true; };
+  try {
+    await main.on();
+    await check(C.homeWarn, async () => {
+      shell = startProgram(env);
+      const own = await view.page(appAt(`http://127.0.0.1:${port}/`), 30000);
+      if (!own) return failed(C.homeWarn, "the stand-in's page never came");
+      await own.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+      const page = await view.page(shellPage("connect.html"), 10000);
+      if (!page) return failed(C.homeWarn, "no connect page came");
+      const { text, before, app } = await connectHere(page, `${HOME_ADDRESS}:${main.port}`);
+      verdict(C.homeWarn, text.startsWith("Not encrypted:") && before === undefined && !!app && accepted(),
+        `${text ? `the page says "${text.slice(0, 60)}…" and nothing is saved yet` : "no warning came"}; Connect anyway: ${app ? "the window opens it" : "nothing opened"}; desktop.json ${accepted() ? "has homeNetworkAccepted with the address" : `has ${JSON.stringify(r.settings()?.connect)}`}`);
+    });
+    await quitProgram(r, shell, env);
+    await check(C.homeSaved, async () => {
+      connectTo(r, main.at);
+      main.asked.length = 0;
+      shell = startProgram(env);
+      const away = await view.page(shellPage("unreachable.html"), 20000);
+      const shown = away && (await waitFor(() => away.isVisible("#home"), 10000));
+      await sleep(6000);
+      const asked = main.asked.length;
+      if (!shown) return failed(C.homeSaved, "the page that says why never came");
+      await shot(away, "15-home-network-page.png");
+      await away.click("#change");
+      const page = await view.page(shellPage("connect.html"), 10000);
+      const filled = page ? await page.inputValue("#address") : "";
+      const { text, app } = page ? await connectHere(page, "") : { text: "", app: null };
+      verdict(C.homeSaved, asked === 0 && filled === `${HOME_ADDRESS}:${main.port}` && text.startsWith("Not encrypted:") && !!app && accepted(),
+        `the page says that it is on a home network; in 6 s it was asked ${asked} times; Change address: ${filled ? "the address is filled in" : "NOT filled in"}, the warning ${text ? "comes" : "does NOT come"}, then ${app ? "the window opens it" : "nothing opened"}; desktop.json ${accepted() ? "has the acceptance" : "does NOT have it"}`);
+    });
+  } finally {
+    await quitProgram(r, shell, env);
+    await main.off();
+  }
+}
+
+/** This computer's own server is a stand-in with a task under way, so that connecting asks. */
+async function cancelRun() {
+  plan(C.cancelAsking, C.cancelQuestion);
+  if (!TAILSCALE_ADDRESS) {
+    for (const name of [C.cancelAsking, C.cancelQuestion]) notChecked(name, NO_TAILSCALE);
+    return;
+  }
+  const r = newRun("cancel");
+  const port = await freePort();
+  const cdp = await freePort();
+  const view = viewOf(cdp);
+  const main = await pretendMain(TAILSCALE_ADDRESS);
+  const shell = startProgram(envFor(r, { port, cdp, serverDir: standIn(r, "busy", { running: 1 }) }));
+  const appUrl = `http://127.0.0.1:${port}/`;
+  const pid = () => readJsonFile(path.join(r.data, "run.json"))?.pid;
+  // Nothing has changed: the settings, the server, the app's window.
+  const same = async (before, app) => {
+    const why = [];
+    if (r.settings()?.connect !== undefined) why.push("desktop.json HAS a connect");
+    if (!isJobHound(await health(port)) || pid() !== before) why.push("this computer's server is NOT the same");
+    if (app.isClosed() || !app.url().startsWith(appUrl)) why.push("the app's window did NOT stay");
+    if (main.pagesAsked()) why.push("the window WENT to the main computer");
+    if (r.log("desktop.log").includes("this program now opens")) why.push("the log says it changed over");
+    return why;
+  };
+  const connecting = async app => {
+    await app.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+    const page = await view.page(shellPage("connect.html"), 10000);
+    if (!page) throw new Error("no connect page came");
+    await page.fill("#address", `${TAILSCALE_ADDRESS}:${main.port}`);
+    await page.click("#connect");
+    return page;
+  };
+  try {
+    await main.on();
+    const app = await view.page(appAt(appUrl), 30000);
+    if (!app) throw new Error("the stand-in's page never came");
+    const before = pid();
+    await check(C.cancelAsking, async () => {
+      main.health = "held";
+      const page = await connecting(app);
+      const asked = await waitFor(() => main.asked.length > 0, 5000);
+      const label = await page.textContent("#connect");
+      const enabled = await page.isEnabled("#cancel");
+      const t = Date.now();
+      if (enabled) await page.click("#cancel");
+      const gone = await waitFor(async () => page.isClosed() && (await visibleAppWindows(shell.pid)).length === 1, 5000, 50);
+      const ms = Date.now() - t;
+      main.release();
+      await sleep(2500);
+      const why = await same(before, app);
+      const question = (await windowsOf(shell.pid)).some(w => w.visible && w.cls === "#32770");
+      verdict(C.cancelAsking, !!asked && label === "Connecting…" && enabled && !!gone && !why.length && !question,
+        `the button said "${label}"; Cancel ${enabled ? `closed the page in ${ms} ms` : "is DISABLED"}; the main computer's answer came afterwards: ${why.length ? why.join(", ") : "nothing changed"}${question ? "; a question CAME" : ", no question came"}`);
+    });
+    await check(C.cancelQuestion, async () => {
+      main.health = "answers";
+      const page = await connecting(app);
+      const q = await questionOf(shell.pid);
+      if (!q) return failed(C.cancelQuestion, `no question came; the page says "${await saidBy(page)}"`);
+      const w = (await visibleAppWindows(shell.pid)).filter(x => x.cls !== "#32770");
+      const titles = await Promise.all(w.map(async x => ({ hwnd: x.hwnd, rect: x.rect.split(",").map(Number) })));
+      // The connect page is the smaller of the two windows.
+      const small = titles.sort((a, b) => a.rect[2] * a.rect[3] - b.rect[2] * b.rect[3])[0];
+      await closeWindow(small.hwnd);
+      const closed = await waitFor(() => page.isClosed(), 5000, 50);
+      const pressed = await win.call("press", { hwnd: q.hwnd, name: "Connect" });
+      await sleep(2500);
+      const why = await same(before, app);
+      verdict(C.cancelQuestion, !!closed && pressed?.found === true && !why.length,
+        `the page ${closed ? "was closed with its X" : "did NOT close"}; Connect ${pressed?.found ? "pressed" : "NOT found"} in the question: ${why.length ? why.join(", ") : "nothing changed"}`);
+    });
+  } catch (e) {
+    for (const name of [C.cancelAsking, C.cancelQuestion]) failed(name, e.message.split("\n")[0]);
+  } finally {
+    await taskkill(shell.pid, true);
+    await waitExit(shell, 5000);
+    await main.off();
+  }
+}
+
+async function noPageRun() {
+  const names = [C.noPage, C.slowPage, C.trayAddress];
+  plan(...names);
+  if (!TAILSCALE_ADDRESS) {
+    for (const name of names) notChecked(name, NO_TAILSCALE);
+    return;
+  }
+  const r = newRun("no-page");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp });
+  const view = viewOf(cdp);
+  const main = await pretendMain(TAILSCALE_ADDRESS);
+  connectTo(r, main.at);
+  main.page = "never";
+  await main.on();
+  say("no-page run: a main computer that answers but never sends its page (about 50 s)");
+  const t = Date.now();
+  const shell = startProgram(env);
+  try {
+    let page = null;
+    await check(C.noPage, async () => {
+      const twice = await waitFor(() => main.pagesAsked() >= 2, 20000, 100);
+      const between = Date.now() - t;
+      const away = await awayPage(view);
+      const ms = Date.now() - t;
+      const asked = main.pagesAsked();
+      const windows = (await visibleAppWindows(shell.pid)).length;
+      main.page = "slow";
+      page = await view.page(url => url.startsWith(main.at), 25000);
+      const shown = page && (await waitFor(() => page.evaluate(() => document.querySelector("h1")?.textContent === "Stand-in main computer"), 8000));
+      verdict(C.noPage, !!twice && !!away && asked === 2 && windows === 1 && !!shown,
+        `its page was asked for a second time ${between} ms after the start; ${away ? `the page that says it cannot be reached after ${ms} ms` : "that page NEVER came"}, the page asked for ${asked} times by then; visible windows: ${windows}; ` +
+        `once it sends its page: ${shown ? "opened by itself" : "NOT opened"}`);
+    });
+    await check(C.slowPage, async () => {
+      if (!page) return failed(C.slowPage, "the page never came");
+      const before = main.pagesAsked();
+      await sleep(13000);
+      const same = !page.isClosed() && page.url().startsWith(main.at) && (await page.evaluate(() => document.readyState)) === "loading";
+      verdict(C.slowPage, same && main.pagesAsked() === before, `after 13 s with a script that never comes: ${same ? "the window is still on it, still loading" : "the window was closed or loaded again"}; asked for again ${main.pagesAsked() - before} times`);
+    });
+    await check(C.trayAddress, async () => {
+      if (!page || page.isClosed()) return failed(C.trayAddress, "the window is not open");
+      const items = await pressInTray(shell.pid, "Change address\u2026");
+      if (!items) return failed(C.trayAddress, "no tray menu with that item could be opened");
+      const connect = await view.page(shellPage("connect.html"), 10000);
+      const filled = connect ? await connect.inputValue("#address") : "";
+      const cancel = connect && (await connect.isVisible("#cancel"));
+      if (cancel) await connect.click("#cancel");
+      const back = await waitFor(async () => connect.isClosed() && (await visibleAppWindows(shell.pid)).length === 1, 5000);
+      const order = ["Open Job Hound", "Connected to", "Change address\u2026", "Use this computer on its own\u2026"].map(n => items.findIndex(x => x.startsWith(n)));
+      verdict(C.trayAddress, filled === `${TAILSCALE_ADDRESS}:${main.port}` && !!back && !page.isClosed() && order.every((at, i) => at >= 0 && (!i || at > order[i - 1])),
+        `the menu: ${items.join(" / ")}; ${filled ? "the connect page has the address filled in" : "NO filled-in connect page came"}; Cancel: ${back && !page.isClosed() ? "back to the app, still open" : "NOT back"}`);
+    });
+  } finally {
+    await quitProgram(r, shell, env);
+    await main.off();
+  }
+}
+
+/** A window of another program, brought to the front as if the user worked in it, that allows any program to come forward (so only the program's own restraint counts). */
+async function typingWindow() {
+  const file = path.join(TEMP, "typing-window.ps1");
+  fs.writeFileSync(file, String.raw`
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Typing {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  public static void Front(IntPtr h) {
+    if (SetForegroundWindow(h)) return;
+    keybd_event(0xA4, 0x38, 1, UIntPtr.Zero); keybd_event(0xA4, 0x38, 3, UIntPtr.Zero);
+    SetForegroundWindow(h);
+  }
+}
+'@
+$f = New-Object System.Windows.Forms.Form
+$f.Text = "Job Hound check: a window to type in"
+$f.Width = 420; $f.Height = 160; $f.StartPosition = "Manual"; $f.Left = 40; $f.Top = 40
+$t = New-Object System.Windows.Forms.TextBox
+$t.Dock = "Fill"; $t.Multiline = $true
+$f.Controls.Add($t)
+$f.Add_Shown({ [Typing]::Front($f.Handle); [void][Typing]::AllowSetForegroundWindow(-1); [Console]::Out.WriteLine($f.Handle.ToInt64()); [Console]::Out.Flush() })
+[void]$f.ShowDialog()
+`, "utf8");
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-STA", "-File", file], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  started.add(child);
+  let text = "";
+  child.stdout.on("data", d => { text += d; });
+  const hwnd = Number((await waitFor(() => /^\d+/.exec(text.trim())?.[0], 20000, 50))?.value || 0);
+  return { hwnd, close: () => taskkill(child.pid, true) };
+}
+
+async function focusRun() {
+  const names = [C.focusKept, C.focusTaken];
+  plan(...names);
+  if (!TAILSCALE_ADDRESS) {
+    for (const name of names) notChecked(name, NO_TAILSCALE);
+    return;
+  }
+  const r = newRun("focus");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp });
+  const view = viewOf(cdp);
+  const main = await pretendMain(TAILSCALE_ADDRESS);
+  connectTo(r, main.at);
+  const shell = startProgram(env);
+  let typing = null;
+  /** The main computer answers again: the window that comes, and whose window was in front, asked all the while. */
+  const comesBack = async () => {
+    const seen = [];
+    await main.on();
+    const page = await waitFor(async () => { seen.push(await frontWindow()); return view.page(url => url.startsWith(main.at), 1); }, 20000, 30);
+    const until = Date.now() + 1500;
+    while (Date.now() < until) { seen.push(await frontWindow()); await sleep(30); }
+    const mine = (await visibleAppWindows(shell.pid)).map(w => w.hwnd);
+    return { page: page?.value, mine, seen, last: seen.at(-1) };
+  };
+  try {
+    await check(C.focusKept, async () => {
+      if (!(await awayPage(view))) return failed(C.focusKept, "the page that says it cannot be reached never came");
+      typing = await typingWindow();
+      await sleep(300);
+      if (!typing.hwnd || (await frontWindow()) !== typing.hwnd) return notChecked(C.focusKept, "a window of this check's could not be brought to the front");
+      const { page, mine, seen, last } = await comesBack();
+      if (!page) return failed(C.focusKept, "the window never came");
+      const others = seen.filter(h => h !== typing.hwnd && !mine.includes(h) && h !== 0);
+      if (others.length) return notChecked(C.focusKept, "another program came to the front meanwhile: someone uses this computer");
+      const taken = seen.filter(h => mine.includes(h)).length;
+      verdict(C.focusKept, mine.length === 1 && last === typing.hwnd,
+        `the app's window is on the screen (${mine.length}); the window typed in ${last === typing.hwnd ? "still has the focus" : "LOST the focus"}; of ${seen.length} looks, ${taken} saw the app's window in front`);
+    });
+    await check(C.focusTaken, async () => {
+      await typing?.close();
+      const w = (await visibleAppWindows(shell.pid))[0];
+      if (w) await closeWindow(w.hwnd);
+      await waitFor(async () => !(await visibleAppWindows(shell.pid)).length, 5000);
+      await main.off();
+      await waitExit(startProgram(env), 10000);
+      if (!(await awayPage(view))) return failed(C.focusTaken, "the page that says it cannot be reached never came");
+      const own = (await visibleAppWindows(shell.pid)).map(x => x.hwnd);
+      if (!own.includes(await frontWindow())) return notChecked(C.focusTaken, "that page is not in front: someone uses this computer");
+      const { page, mine, last } = await comesBack();
+      verdict(C.focusTaken, !!page && mine.includes(last), `the app's window ${!page ? "never came" : mine.includes(last) ? "took the place of the page and has the focus" : "came WITHOUT the focus"}`);
+    });
+  } finally {
+    await typing?.close();
+    await quitProgram(r, shell, env);
+    await main.off();
+  }
+}
+
+// ---------- settings that cannot be read, and a server the program misses
+
+async function unreadRun() {
+  const names = [C.unread, C.unreadServer, C.missedServer];
+  plan(...names);
+  phase = "unread";
+  const r = newRun("unread");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp });
+  const view = viewOf(cdp);
+  const file = path.join(r.config, "desktop.json");
+  const main = TAILSCALE_ADDRESS ? await pretendMain(TAILSCALE_ADDRESS) : null;
+  await main?.on();
+  // A folder in its place: there, not readable, and not to be written over.
+  fs.mkdirSync(file);
+  let outside = outsideServer(r.data, port, { node: process.execPath });
+  let shell = null;
+  /** Connect, from the tray menu: what the connect page says to it. */
+  const connectFromTray = async pid => {
+    if (!(await pressInTray(pid, "Connect to another computer\u2026"))) return "(no tray menu could be opened)";
+    const page = await view.page(shellPage("connect.html"), 10000);
+    if (!page) return "(no connect page came)";
+    await page.fill("#address", `${TAILSCALE_ADDRESS}:${main.port}`);
+    await page.click("#connect");
+    const said = (await waitFor(async () => { const s = await saidBy(page); return s && !s.startsWith("Asking") ? s : null; }, 15000, 50))?.value || "";
+    if (!said.startsWith("Connected")) await page.click("#cancel").catch(() => {});
+    return said;
+  };
+  try {
+    await jobHoundAnswers(port, 35000);
+    shell = startProgram(env);
+    let page = await view.page(shellPage("problem.html"), 20000);
+    if (!page) throw new Error("no problem page came");
+    if (!main) for (const name of [C.unreadServer, C.missedServer]) notChecked(name, NO_TAILSCALE);
+    else await check(C.unreadServer, async () => {
+      const said = await connectFromTray(shell.pid);
+      verdict(C.unreadServer, said.startsWith("Another Job Hound is running on this computer") && !main.pagesAsked(), `the connect page says "${said}"`);
+    });
+    await stopOutside(outside);
+    outside = null;
+    await check(C.unread, async () => {
+      page = await view.page(shellPage("problem.html"), 10000);
+      const shown = page && (await waitFor(() => page.isVisible("#own"), 5000));
+      if (!shown) return failed(C.unread, "the problem page has no Use this computer on its own");
+      const message = await saidBy(page, "#message");
+      await shot(page, "16-settings-not-readable.png");
+      const ask = async name => {
+        await page.click("#own");
+        const q = await questionOf(shell.pid);
+        const texts = q ? asList(await win.call("texts", { hwnd: q.hwnd })).join(" / ") : "";
+        return q && (await win.call("press", { hwnd: q.hwnd, name }))?.found ? texts : "";
+      };
+      const asked = await ask("Not now");
+      await sleep(700);
+      const nothing = !(await health(port, { ms: 700 })) && fs.statSync(file).isDirectory();
+      await ask("Use on its own");
+      const said = (await waitFor(async () => { const s = await saidBy(page); return /nothing was changed/.test(s) ? s : null; }, 8000))?.value || "";
+      const still = !(await health(port, { ms: 700 })) && fs.statSync(file).isDirectory();
+      // Now a file that this user may not read, but may replace.
+      fs.rmdirSync(file);
+      fs.writeFileSync(file, '{ "connect": { "url": "http://100.115.92.10:8787" } }\n');
+      const denied = await run("icacls.exe", [file, "/deny", `${process.env.USERDOMAIN}\\${os.userInfo().username}:(RD)`]);
+      let unreadable = false;
+      try { fs.readFileSync(file); } catch { unreadable = true; }
+      await ask("Use on its own");
+      const app = await view.page(appAt(`http://127.0.0.1:${port}/`), 35000);
+      const fresh = r.settings();
+      verdict(C.unread, message.includes("could not read its settings") && asked.includes("couldn't read its settings on this computer") && nothing && !!said && still && unreadable && !!app && !!fresh && !("connect" in fresh),
+        `the page: "${message.slice(0, 70)}…", with the button; Not now: ${nothing ? "nothing changed" : "something CHANGED"}; with a folder in the file's place: ${said ? `"${said}"` : "NOTHING said"}${still ? "" : ", and something CHANGED"}; ` +
+        `with a file that may not be read (icacls ${denied.code === 0 && unreadable ? "denied it" : "did NOT deny it"}): ${app ? "this computer's own list opens" : "the app did NOT come"}, desktop.json ${fresh && !("connect" in fresh) ? "written anew" : "NOT written anew"}`);
+    });
+    await quitProgram(r, shell, env);
+    if (main) await check(C.missedServer, async () => {
+      // It runs, holds the data folder, and nothing in the folder proves it.
+      outside = outsideServer(r.data, port, { node: process.execPath });
+      await jobHoundAnswers(port, 35000);
+      await waitFor(() => fs.existsSync(path.join(r.data, "run.json")), 5000);
+      fs.rmSync(path.join(r.data, "run.json"));
+      const own = await freePort();
+      shell = startProgram(envFor(r, { port: own, cdp }));
+      const problem = await view.page(shellPage("problem.html"), 60000);
+      if (!problem) return failed(C.missedServer, "the program's own server did not give up (no problem page)");
+      const refusedWith20 = r.log("desktop.log").includes("exit code 20");
+      const said = await connectFromTray(shell.pid);
+      const kept = r.settings()?.connect === undefined;
+      await stopOutside(outside);
+      outside = null;
+      const then = await connectFromTray(shell.pid);
+      const opened = await view.page(url => url.startsWith(main.at), 15000);
+      verdict(C.missedServer, refusedWith20 && said.startsWith("Another Job Hound is running on this computer") && kept && !!opened,
+        `the program's own server ended with exit code 20: ${refusedWith20}; Connect: "${said}"${kept ? "" : ", but desktop.json HAS a connect"}; after the other server was stopped: ${opened ? "it opens" : `"${then}"`}`);
+    });
+  } catch (e) {
+    for (const name of names) failed(name, e.message.split("\n")[0]);
+  } finally {
+    await quitProgram(r, shell, env);
+    if (outside) await stopOutside(outside);
+    await main?.off();
+  }
+}
+
+// ---------- a browser opened by a sign-in
+
+/** A small program that shows a window (or none, with --hidden), as a browser: made once with the C# compiler Windows has. */
+async function standInBrowser() {
+  const exe = path.join(TEMP, "stand-in-browser", "browser.exe");
+  if (fs.existsSync(exe)) return exe;
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  const code = `using System; using System.Windows.Forms;
+class Quiet : Form { protected override bool ShowWithoutActivation { get { return true; } } }
+static class Program { [STAThread] static void Main(string[] args) {
+  if (args.Length > 0) { System.Threading.Thread.Sleep(600000); return; }
+  Application.Run(new Quiet { Text = "Stand-in browser (Job Hound check)", Width = 360, Height = 120, StartPosition = FormStartPosition.Manual, Left = 40, Top = 220 });
+} }`;
+  const made = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    `Add-Type -TypeDefinition '${code.replaceAll("'", "''")}' -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputType WindowsApplication -OutputAssembly '${exe}'`]);
+  if (!fs.existsSync(exe)) throw new Error(`the stand-in browser could not be made: ${made.stderr.split("\n")[0]}`);
+  return exe;
+}
+
+async function leftoversRun() {
+  const names = [C.leftQuit, C.leftBadly, C.leftConnect];
+  plan(...names);
+  const browser = await standInBrowser();
+  // Job Hound's own helper and an AI program: Windows' ping under other names, asking this computer once a second.
+  const ping = path.join(process.env.SystemRoot, "System32", "PING.EXE");
+  const forLong = ["-n", "600", "127.0.0.1"];
+  const program = path.join(TEMP, "stand-in-ai", "program.exe");
+  fs.mkdirSync(path.dirname(program), { recursive: true });
+  fs.copyFileSync(ping, program);
+  const open = new Set();
+  const begin = async (name, { stays = false, more = () => ({}), before = () => {} } = {}) => {
+    const r = newRun(name);
+    const port = await freePort();
+    const dir = standIn(r, "opens", { stays, starts: [["helper.exe", ...forLong], [program, ...forLong], [browser], [browser, "--hidden"]] });
+    fs.copyFileSync(ping, path.join(dir, "helper.exe"));
+    const env = envFor(r, { port, serverDir: dir, ...more(r) });
+    await before(r);
+    const shell = startProgram(env, ["--hidden"]);
+    const pids = async () => {
+      const found = (await waitFor(async () => { const p = readJsonFile(path.join(r.data, "started.json")); return p?.length === 4 && p.every(alive) && isJobHound(await health(port)) ? p : null; }, 30000))?.value;
+      if (!found) throw new Error("the stand-in server and its programs did not start");
+      found.forEach(p => open.add(p));
+      // The browser counts by its window once it is on the screen.
+      await waitFor(async () => (await windowsOf(found[2])).some(w => w.visible), 10000);
+      return { helper: found[0], ai: found[1], browser: found[2], tab: found[3] };
+    };
+    return { r, env, port, shell, pids };
+  };
+  const words = p => Object.entries(p).map(([name, pid]) => `${name === "ai" ? "the AI program" : name === "tab" ? "its second process" : `the ${name}`} ${alive(pid) ? "runs" : "is gone"}`).join(", ");
+  const line = (r, text) => r.log("desktop.log").split("\n").find(l => l.includes(text))?.slice(25).trim() || "";
+  try {
+    await check(C.leftQuit, async () => {
+      const { r, env, shell, pids } = await begin("left-quit");
+      const p = await pids();
+      await waitExit(startProgram(env, ["--quit"]), 10000);
+      const sx = await waitExit(shell, 15000);
+      await sleep(700);
+      verdict(C.leftQuit, sx?.code === 0 && !alive(p.helper) && alive(p.browser) && alive(p.tab), `the program ${sx ? `exited with ${sx.code} in ${sx.ms} ms` : "is STILL running"}; ${words(p)}; log: "${line(r, "belong to the user")}"`);
+      if (!sx) await taskkill(shell.pid, true);
+    });
+    await check(C.leftBadly, async () => {
+      const { r, env, shell, pids } = await begin("left-badly", { stays: true });
+      const p = await pids();
+      await waitExit(startProgram(env, ["--quit"]), 10000);
+      const sx = await waitExit(shell, 25000);
+      await sleep(700);
+      verdict(C.leftBadly, sx?.code === 0 && !alive(p.helper) && !alive(p.ai) && alive(p.browser) && alive(p.tab),
+        `the program ${sx ? `exited with ${sx.code} in ${sx.ms} ms ("${line(r, "did not stop within")}")` : "is STILL running"}; ${words(p)}`);
+      if (!sx) await taskkill(shell.pid, true);
+    });
+    if (!TAILSCALE_ADDRESS) return notChecked(C.leftConnect, NO_TAILSCALE);
+    await check(C.leftConnect, async () => {
+      const main = await pretendMain(TAILSCALE_ADDRESS);
+      const cdp = await freePort();
+      const view = viewOf(cdp);
+      await main.on();
+      const { r, port, shell, pids } = await begin("left-connect", { more: () => ({ cdp }) });
+      try {
+        const first = await pids();
+        await waitExit(startProgram(envFor(r, { port, cdp })), 10000); // shows the window
+        const app = await view.page(appAt(`http://127.0.0.1:${port}/`), 20000);
+        await app.evaluate(() => { setTimeout(() => { location.href = "/desktop/connect"; }, 0); });
+        const page = await view.page(shellPage("connect.html"), 10000);
+        await page.fill("#address", `${TAILSCALE_ADDRESS}:${main.port}`);
+        await page.click("#connect");
+        const there = await view.page(url => url.startsWith(main.at), 15000);
+        const afterConnect = !!there && !alive(first.helper) && alive(first.browser) && alive(first.tab);
+        const saw = words(first);
+        // Back to this computer's own server: the tray's item, its question.
+        fs.rmSync(path.join(r.data, "started.json"));
+        if (!(await pressInTray(shell.pid, "Use this computer on its own\u2026"))) return failed(C.leftConnect, `connected: ${saw}; the tray menu could not be opened to go back`);
+        const q = await questionOf(shell.pid);
+        if (q) await win.call("press", { hwnd: q.hwnd, name: "Use on its own" });
+        const second = await pids();
+        const node = (await nodeChildren(shell.pid))[0]?.pid;
+        await taskkill(shell.pid);
+        const ended = !!node && (await waitFor(() => !alive(node) && !alive(second.helper), 8000, 50));
+        verdict(C.leftConnect, afterConnect && !!ended && alive(first.browser),
+          `connected: ${saw}; back on this computer's own list and the program killed: its new server ${ended ? "is gone" : "STILL runs"}, the first browser ${alive(first.browser) ? "runs" : "is GONE"}`);
+      } finally {
+        await taskkill(shell.pid, true);
+        await waitExit(shell, 5000);
+        await main.off();
+      }
+    });
+  } finally {
+    for (const pid of open) if (alive(pid)) await taskkill(pid);
+  }
+}
+
+async function connectBrokenRun() {
+  plan(C.connectBroken);
+  const r = newRun("connect-broken");
+  const port = await freePort();
+  const cdp = await freePort();
+  const env = envFor(r, { port, cdp });
+  const file = path.join(r.config, "desktop.json");
+  const text = '{ "connect": { "url": "https://main-computer.example/job-hound" } }\n';
+  fs.writeFileSync(file, text);
+  say(`broken connect run: port ${port}; desktop.json has a connect that is no address Job Hound can use`);
+  const shell = startProgram(env);
+  try {
+    await check(C.connectBroken, async () => {
+      const page = await viewOf(cdp).page(shellPage("connect.html"), 20000);
+      if (!page) return failed(C.connectBroken, "no connect page came");
+      const said = (await waitFor(async () => (await page.textContent("#status", { timeout: 1000 })).trim() || null, 5000))?.value || "";
+      const buttons = { own: await page.isVisible("#own"), cancel: await page.isVisible("#cancel") };
+      await shot(page, "14-connect-page-broken.png");
+      await sleep(2000);
+      const nodes = await nodeChildren(shell.pid);
+      const answers = await health(port, { ms: 700 });
+      const windows = (await visibleAppWindows(shell.pid)).length;
+      const inData = fs.readdirSync(r.data);
+      const same = readText(file) === text;
+      const none = !nodes.length && !answers && !inData.length && !r.log("desktop.log").includes("started the server: pid");
+      await waitExit(startProgram(env, ["--quit"]), 10000);
+      const sx = await waitExit(shell, 15000);
+      verdict(C.connectBroken, said.startsWith("The address saved for your main computer can't be used.") && buttons.own && !buttons.cancel && windows === 1 && none && same && sx?.code === 0,
+        `the page says "${said}"; Use this computer on its own ${buttons.own ? "is there" : "is MISSING"}, Cancel ${buttons.cancel ? "is THERE" : "is not"}; visible windows: ${windows}; ` +
+        `${none ? "no server started, the data folder is still empty" : `a server of this computer's: node processes ${nodes.length}, port ${answers ? "answers" : "silent"}, in the data folder: ${inData.join(", ") || "nothing"}`}; ` +
+        `desktop.json ${same ? "as it was" : "was CHANGED"}; --quit: ${sx ? `exit ${sx.code}` : "still running"}`);
+    });
+  } finally {
+    await quitProgram(r, shell, env);
+  }
+}
+
 function alwaysNotChecked() {
-  notChecked("the tray menu (Open Job Hound, Open in browser, Start when I sign in, Quit Job Hound)",
-    "a menu on the taskbar is not driven here; ticking Start when I sign in would write the real sign-in entry in the registry, and Open in browser would open the default browser. " +
-    "Its Open and Quit call what the tray click, second copies and --quit checked; scripts/verify-browser.mjs checks that a one-time link lets a real browser in");
+  notChecked("the tray menu's Open Job Hound, Open in browser, Start when I sign in and Quit Job Hound",
+    "not pressed: ticking Start when I sign in would write the real sign-in entry in the registry, and Open in browser would open the default browser. " +
+    "Open and Quit call what the tray click, second copies and --quit checked; which items the menu has is unit-tested (tray.rs); " +
+    "scripts/verify-browser.mjs checks that a one-time link lets a real browser in");
   notChecked("notifications appear on screen", "only that the shell sent each notice (its log) is checked, not what Windows shows");
   notChecked("the problem page's Open the log folder button", "it would open an Explorer window on the screen");
   notChecked("file pickers, copy and paste and printing in the window", "not driven (they open system windows or touch the clipboard): the web view's own defaults are in place");
@@ -1698,6 +2928,23 @@ async function uninstall(dir) {
     `${done ? `done in ${Math.round(done.ms / 1000)} s` : "not finished after 120 s"}; ${leftovers.length ? `left behind: ${leftovers.join(", ")}` : "folder, Start menu shortcut, desktop shortcut and uninstall entry are gone"}${extra}`);
 }
 
+/** The groups of checks, in the order they run; --only picks some. */
+const GROUPS = {
+  main: mainRun,
+  hidden: killShellRun,
+  "held-port": heldPortRun,
+  moved: movedRun,
+  attach: attachRun,
+  "not-ours": notOursRun,
+  starting: startingRun,
+  problem: problemRun,
+  "quit-asks": quitAsksRun,
+  unread: unreadRun,
+  leftovers: leftoversRun,
+  connect: connectRuns,
+  "connect-more": connectMoreRuns
+};
+
 // ---------- cleanup ----------
 
 const PROFILE_DIRS = [path.join(process.env.APPDATA || "", IDENTIFIER), path.join(process.env.LOCALAPPDATA || "", IDENTIFIER)];
@@ -1738,7 +2985,7 @@ async function main() {
   try { opts = parseOptions(process.argv.slice(2)); }
   catch (e) { console.error(e.message); return 2; }
   if (opts.help) {
-    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter(l => l.startsWith("//")).slice(0, 26).join("\n"));
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter(l => l.startsWith("//")).slice(0, 30).join("\n"));
     return 0;
   }
   if (process.platform !== "win32") { console.error("verify.mjs drives the Windows build; it runs on Windows only."); return 2; }
@@ -1755,15 +3002,21 @@ async function main() {
   profileBefore = PROFILE_DIRS.map(d => fs.existsSync(d));
   win = new WinHelper(path.join(TEMP, "win-helper.ps1"));
   let stopping = false;
-  const onSignal = async () => {
+  const stop = async code => {
     if (stopping) return;
     stopping = true;
     console.log("\nStopping: cleaning up what the check started…");
     await cleanup(opts.keep);
     win.close();
-    process.exit(130);
+    process.exit(code);
   };
-  process.on("SIGINT", onSignal);
+  process.on("SIGINT", () => stop(130));
+  // An error outside every check (in a handler of the web view's events, say)
+  // would end this script with its program, folders and servers left behind.
+  process.on("uncaughtException", async e => {
+    console.error(scrub(e?.stack || String(e)));
+    await stop(1);
+  });
 
   let refused = "";
   try {
@@ -1785,16 +3038,13 @@ async function main() {
     if (!refused || installed) {
       if (!refused) {
         say(`checking ${scrub(EXE)} (${fs.statSync(EXE).size.toLocaleString("en-US")} bytes)`);
-        await mainRun(opts);
-        await killShellRun();
-        await heldPortRun();
-        await movedRun();
-        await attachRun();
-        await notOursRun();
-        await startingRun();
-        await problemRun();
-        await quitAsksRun();
-        alwaysNotChecked();
+        for (const [group, checks] of Object.entries(GROUPS)) {
+          if (opts.only.length && !opts.only.includes(group)) continue;
+          const t = Date.now();
+          await checks(opts);
+          say(`${group}: ${Math.round((Date.now() - t) / 1000)} s`);
+        }
+        if (!opts.only.length) alwaysNotChecked();
       }
       if (installed) {
         // Nothing of the installed program may still run while it is removed.
@@ -1819,7 +3069,7 @@ async function main() {
   const count = s => results.filter(r => r.status === s).length;
   const summary = `${count("ok")} ok, ${count("FAILED")} failed, ${count("not checked")} not checked`;
   const lines = results.map(r => `${r.status.padEnd(11)}  ${r.name}${r.detail ? ` — ${r.detail}` : ""}`);
-  fs.writeFileSync(path.join(OUT, "results.txt"), scrub([`${PRODUCT} desktop check, ${new Date().toISOString()}`, `program: ${path.basename(EXE)}${opts.installer ? " (installed)" : ""}`, "", ...lines, "", summary, ""].join("\n")));
+  fs.writeFileSync(path.join(OUT, "results.txt"), scrub([`${PRODUCT} desktop check, ${new Date().toISOString()}`, `program: ${path.basename(EXE)}${opts.installer ? " (installed)" : ""}${opts.only.length ? `; only: ${opts.only.join(", ")}` : ""}`, "", ...lines, "", summary, ""].join("\n")));
   console.log("");
   console.log(summary);
   console.log(`Screenshots and results: ${OUT}${shots.length ? ` (${shots.join(", ")})` : ""}`);

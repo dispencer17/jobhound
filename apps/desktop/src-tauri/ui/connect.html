@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job Hound</title>
+<link rel="stylesheet" href="shell.css">
+<script src="connect.js" defer></script>
+</head>
+<body class="connect">
+  <h1>Open Job Hound from your main computer</h1>
+  <p>On the main computer: Agent → Phones and other computers → switch it on → Pair a device. Then copy what it shows:</p>
+  <form id="form" novalidate autocomplete="off">
+    <label for="address">Address</label>
+    <input id="address" type="text" inputmode="url" maxlength="300" placeholder="100.64.0.10:8787" autocapitalize="off" spellcheck="false" aria-describedby="status">
+    <label for="code">Code</label>
+    <input id="code" type="text" inputmode="numeric" maxlength="20" placeholder="123 456" spellcheck="false" aria-describedby="code-hint">
+    <p id="code-hint" class="muted">Leave the code empty if this computer is paired already.</p>
+    <p id="status" role="alert"></p>
+    <div class="buttons">
+      <button id="connect" class="primary" type="submit">Connect</button>
+      <button id="cancel" type="button">Cancel</button>
+      <button id="own" type="button" hidden>Use this computer on its own</button>
+    </div>
+  </form>
+  <p class="muted">This computer will show the main computer's list. Anything already saved here stays here and isn't mixed in.</p>
+</body>
+</html>

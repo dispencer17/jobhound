@@ -61,7 +61,7 @@ describe("a search with no AI model to ask", () => {
     const h = withUsable(NOT_READY, { settings: { agent: { enabled: false, last_run: LAST } } });
     t.after(() => h.close());
     const result = await searchPipeline(h.task, h.ctx);
-    assert.match(result.message, /Fix this under AI providers & models in ⚙ Agent, then run the search again\.$/);
+    assert.match(result.message, /Fix this under AI providers & models in Agent, then run the search again\.$/);
   });
 
   test("a request made before the run is answered; one made during it stays", async t => {

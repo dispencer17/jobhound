@@ -115,6 +115,47 @@ describe("GET /api/health", () => {
     assert.equal(res.json.trusted, false);
   });
 
+  test("the web app's build number goes to this computer and to a paired phone, and to nobody else", async () => {
+    // The page compares it with its own (apps/web/js/update.js). `version`
+    // would not do: two builds of the web app can carry the same one.
+    let build = "41";
+    const app = await boot({ extra: { webBuild: async () => build } });
+    try {
+      const health = async who => (await app.request("GET", "/api/health", { headers: { "x-who": who } })).json;
+      assert.equal((await health("trusted")).webBuild, "41");
+      assert.equal((await health("paired")).webBuild, "41");
+      build = "42";
+      assert.equal((await health("paired")).webBuild, "42", "as it is now, not as it was at the start");
+      assert.deepEqual(await health("stranger"), { ok: true, app: "job-hound", api: 2, needsPairing: true });
+      assert.deepEqual(await health("locked"), { ok: true, app: "job-hound", api: 2, locked: true });
+      build = "";
+      assert.equal(Object.hasOwn(await health("paired"), "webBuild"), false, "left out when it is not known");
+    } finally { await app.close(); }
+    const broken = await boot({ extra: { webBuild: async () => { throw new Error("broken"); } } });
+    try {
+      const res = await broken.request("GET", "/api/health");
+      assert.equal(res.status, 200);
+      assert.equal(Object.hasOwn(res.json, "webBuild"), false);
+    } finally { await broken.close(); }
+  });
+
+  test("a model chosen while the build number is being read is the one in the answer", async () => {
+    // A window that hears of the change while its question is still open takes
+    // that answer (api.js serverHealth), so the answer may not hold the old one.
+    let model = "alpha-large";
+    const slow = await boot({
+      extra: {
+        webBuild: async () => { model = "alpha-small"; return "41"; },
+        llm: { describe: async () => ({ primary: model }) }
+      }
+    });
+    try {
+      const res = await slow.request("GET", "/api/health");
+      assert.equal(res.json.webBuild, "41");
+      assert.deepEqual(res.json.models, { primary: "alpha-small" });
+    } finally { await slow.close(); }
+  });
+
   test("a device that is not paired learns only that it has to pair", async () => {
     const calls = describeCalls.length;
     const res = await app.request("GET", "/api/health", { headers: { "x-who": "stranger" } });

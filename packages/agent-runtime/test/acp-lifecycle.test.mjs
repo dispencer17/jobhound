@@ -357,3 +357,21 @@ describe("Gemini CLI starts from a standard npm install on Windows, in a folder 
     assert.match(inspected.error, /Custom path not found/);
   });
 });
+
+describe("installing and signing in, as the drivers describe them", () => {
+  it("Antigravity: its own installer, `agy login`, which reads a pasted code", () => {
+    assert.deepEqual(AntigravityDriver.installer, { win32: { url: "https://antigravity.google/cli/install.ps1", from: "antigravity.google" } });
+    assert.equal(AntigravityDriver.signInTakesCode, true);
+    assert.deepEqual(AntigravityDriver.inspect({ binaryPath: process.execPath }).loginCommand, { command: process.execPath, args: ["login"] });
+    assert.equal(AntigravityDriver.inspect({ binaryPath: join(scratch, "nowhere", "agy.exe") }).loginCommand, null);
+  });
+
+  it("Gemini CLI: nothing a host can run, and no longer offered to someone who does not have it", async () => {
+    assert.equal(GeminiCliDriver.installer, undefined);
+    assert.equal(GeminiCliDriver.inspect({ binaryPath: process.execPath }).loginCommand, null);
+    const reg = new ProviderRegistry({ drivers: [GeminiCliDriver, AntigravityDriver], configs: { "gemini-cli": { binaryPath: process.execPath } } });
+    const { providers: [gemini, antigravity] } = await reg.catalog({ probeModels: false });
+    assert.deepEqual([gemini.offered, gemini.canInstall, gemini.installFrom], [false, false, ""]);
+    assert.equal(antigravity.offered, true);
+  });
+});

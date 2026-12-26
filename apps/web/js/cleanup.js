@@ -117,8 +117,8 @@ let current = null;  // { items, agent: Map(id → suggestion), summary }
 export async function openCleanup() {
   const { items, trackedDays } = analyzeRoles();
   current = { items, agent: new Map(), summary: "", trackedDays };
-  modal(`<h2>🧹 Clean up your roles</h2>
-    <p class="hint">Suggestions from how you've engaged with each role${trackedDays ? ` — opens, posting clicks, edits, searches, time spent and days it sat on screen unopened, logged for the last ${trackedDays} day${trackedDays === 1 ? "" : "s"} (since ${esc(fmtDate(trackingSince()))})` : " (engagement logging has just started, so early suggestions lean on fit, age and deadlines)"} — plus its fit, age, deadline and whether the posting is still live. Archiving moves a role to <b>Archived &amp; closed</b> — <b>Restore</b> brings it back.</p>
+  modal(`<h2>Clean up list</h2>
+    <p class="hint">Suggestions from how you've engaged with each role${trackedDays ? ` — opens, posting clicks, edits, searches, time spent and days it sat on screen unopened, logged for the last ${trackedDays} day${trackedDays === 1 ? "" : "s"} (since ${esc(fmtDate(trackingSince()))})` : " (engagement logging has just started, so early suggestions lean on fit, age and deadlines)"} — plus its fit, age, deadline and whether the posting is still live. Archiving moves a role to <b>Archived</b> — <b>Restore</b> brings it back.</p>
     <div id="clAgent" class="clagent"></div>
     <div id="clList"></div>
     <div class="modalactions wrap">
@@ -152,7 +152,7 @@ function rowHTML(x, checked) {
     <input type="checkbox" data-id="${esc(x.job.id)}" ${checked ? "checked" : ""} ${PIPELINE.test(s.status) ? "disabled" : ""}>
     <span class="clmain"><span><b>${esc(x.job.role)}</b> — ${esc(x.job.company)}</span>
       <span class="clmeta">${esc(meta)}</span>
-      <span class="clwhy">${x.v.agent ? "🤖 " : ""}${esc(x.v.reason)}</span></span>
+      <span class="clwhy">${esc(x.v.reason)}</span></span>
   </label>`;
 }
 
@@ -164,7 +164,7 @@ function renderList() {
   $("clList").innerHTML = (arch.length ? `<h4>Suggest archiving (${arch.length})</h4>${arch.map(x => rowHTML(x, true)).join("")}` : `<p class="empty">Nothing looks stale — your list is in good shape.</p>`) +
     (unsure.length ? `<details class="cldet"><summary>Your call (${unsure.length})</summary>${unsure.map(x => rowHTML(x, false)).join("")}</details>` : "") +
     (keep.length ? `<details class="cldet"><summary>Keep (${keep.length})</summary>${keep.map(x => rowHTML(x, false)).join("")}</details>` : "") +
-    (current.summary ? `<p class="hint">🤖 ${esc(current.summary)}</p>` : "");
+    (current.summary ? `<p class="hint">${esc(current.summary)}</p>` : "");
   updateCount();
 }
 
@@ -181,7 +181,7 @@ async function askAgent() {
   const av = await agentAvailability();
   if (!$("clAgent")) return;                          // dialog closed meanwhile
   if (!av.ok || !(av.health.capabilities || []).includes("cleanup")) {
-    el.innerHTML = `<p class="hint">○ Quick rule-based suggestions. ${av.ok
+    el.innerHTML = `<p class="hint">Quick rule-based suggestions. ${av.ok
       ? "Your agent can't review them with this version of Job Hound."
       : av.reason === "unpaired" ? unavailableSentence("unpaired")
       : av.reason === "locked" ? unavailableSentence("locked")
@@ -205,7 +205,7 @@ async function askAgent() {
     for (const sgn of t.result?.suggestions || []) current.agent.set(sgn.id, sgn);
     current.summary = t.result?.summary || "";
     if (!$("clAgent")) return;
-    $("clAgent").innerHTML = `<p class="hint">🤖 Your agent reviewed these — its reasons are marked 🤖.</p>`;
+    $("clAgent").innerHTML = `<p class="hint">Reviewed by your agent.</p>`;
     renderList();
   } catch (e) {
     if ($("clAgent")) $("clAgent").innerHTML = `<p class="hint">Your agent couldn't review these (${esc(e.message || String(e))}) — showing the rule-based suggestions.</p>`;

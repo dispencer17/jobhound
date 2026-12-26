@@ -80,7 +80,10 @@ key, and Job Hound refuses any update that is not (see "Updates" below).
 Job Hound opens in its own window. The first time, a short walk-through
 (about five minutes, eight steps) asks:
 
-1. **Welcome.** You can load a setup file from another computer here.
+1. **Welcome.** You can load a setup file from another computer here. If
+   Job Hound already runs on another computer of yours, you can also choose
+   "I already use Job Hound on another computer" and use that one (see "On
+   your phone or another computer" below).
 2. **The work you want:** the job titles you are after, the pay that would
    make a move worth it (optional; used to score pay, and sent to your AI
    program only if you let the apply step answer salary questions with it),
@@ -103,24 +106,41 @@ walk-through again from there.
 Closing the window does not stop Job Hound: it keeps running in the system
 tray (by the clock) so the weekly search can run. Click the tray icon to open
 it again, or use **Quit Job Hound** in the tray icon's menu. The same menu
-has **Open in browser**, which opens Job Hound in your default browser, and
-**Start when I sign in**.
+has **Open in browser**, which opens Job Hound in your default browser,
+**Start when I sign in**, and **Connect to another computer…**.
 
-## On your phone
+## On your phone or another computer
 
-Job Hound can open on your phone, from your computer. In **⚙ Agent → Phone
-access**, switch it on and choose how the phone reaches the computer:
+The Job Hound on one computer can also be used from your phone and from your
+other computers. They all show the same list. On the computer Job Hound runs
+on, open **⚙ Agent → Phones and other computers**, switch it on and choose
+how other devices reach this computer:
 
 - **Tailscale (recommended).** Tailscale is a free app that connects your own
-  devices privately. Install it on the computer and the phone and sign in to
-  both with the same account. The connection is private and encrypted.
+  devices privately. Install it on this computer and on the other device, and
+  sign in to both with the same account. The connection is private and
+  encrypted.
 - **This Wi-Fi network.** Not encrypted: anyone else on the same Wi-Fi could
-  read what passes between the phone and Job Hound, your resume included.
-  Use it only on a network you trust, such as your home Wi-Fi.
+  read what passes between the other device and Job Hound, your resume
+  included. Use it only on a network you trust, such as your home Wi-Fi.
 
-Then press **Pair a phone**, open the address it shows on the phone, and
-enter the code (or scan the QR code). The computer has to be on and Job
-Hound running. Setup can only be changed on the computer.
+Windows may ask once whether to allow Job Hound on the network. Allow it.
+Then press **Pair a device**. It shows an address and a 6-digit code.
+
+**On a phone,** scan the QR code, or open the address in the phone's browser,
+and enter the code.
+
+**On another computer,** install Job Hound there too. In the first step of
+its walk-through choose "I already use Job Hound on another computer", or
+choose **Connect to another computer…** in its tray icon's menu. Type the
+address (it looks like `100.64.0.10:8787`) and the code. Job Hound on that
+computer then shows the list of the first one. If it had a list of its own,
+that list stays on that computer, and the two are not mixed. **Use this
+computer on its own…**, in the same menu, goes back to it.
+
+The computer Job Hound runs on has to be on, awake and running Job Hound;
+**Start when I sign in** in its tray icon's menu starts it for you. Setup can
+only be changed there.
 
 ## Updates
 
@@ -177,15 +197,16 @@ days; then open it again the same way. Use the address Job Hound opens,
 Hound is stopped: another account's program could be answering there. To
 make every browser be let in again from the start, quit Job Hound, delete
 `local-key.json` from your data folder and start Job Hound; paired phones
-then have to be paired again too. Anyone who can read `local-key.json` can
-use your Job Hound, so keep copies of the data folder private. With phone
-access on, open on your phone only the address Job Hound shows you: another
-account on this computer that gets your phone to open a link to a program
-it runs on this computer could take over your phone's session (remove the
-phone from Job Hound if that may have happened). This does not protect you
-from programs you run under your own account, from the computer's
-administrators, or if you move the data folder (`JOB_HOUND_DATA_DIR`)
-somewhere other accounts can read.
+then have to be paired again too, and so do paired computers. Anyone who can read `local-key.json` can
+use your Job Hound, so keep copies of the data folder private. With **Phones
+and other computers** switched on, open on those devices only the address
+Job Hound shows you: another account on this computer that gets your phone
+to open a link to a program it runs on this computer could take over your
+phone's session, and the same goes for a browser on another computer
+(remove the device from Job Hound if that may have happened). This does not
+protect you from programs you run under your own account, from the
+computer's administrators, or if you move the data folder
+(`JOB_HOUND_DATA_DIR`) somewhere other accounts can read.
 
 ## For builders
 
@@ -197,7 +218,7 @@ that fills in applications goes through `packages/browser-gate-mcp`, which
 refuses to send an application before it is approved.
 
 ```
-apps/server/       the local server: data (SQLite), tasks, the weekly scheduler, phone pairing
+apps/server/       the local server: data (SQLite), tasks, the weekly scheduler, pairing other devices
 apps/web/          the web app it serves (no build step)
 apps/web-test/     the web app's tests, kept out of the served folder
 apps/desktop/      the Windows desktop app (Tauri, Rust) and its build scripts

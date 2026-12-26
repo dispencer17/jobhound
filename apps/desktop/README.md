@@ -6,7 +6,9 @@ beside it, shows the web app (`apps/web`) in a window and stays in the tray
 while the server runs scheduled searches. The window shows the server's own
 page (`http://127.0.0.1:<port>/`), the same page a browser or a paired phone
 gets, reached through a one-time link that lets the window in (see Run); the
-page has no access to the shell.
+page has no access to the shell. On a second computer it can open the Job
+Hound of the user's main one instead, and starts no server (see Opening
+another computer's Job Hound).
 
 Windows is built and checked here. macOS and Linux are not built yet.
 
@@ -31,7 +33,8 @@ release-out/        made by release.mjs, one folder per release (git-ignored)
 licences/           Node's licence text for each Node version that ships (node-<version>-LICENSE)
 licence-approvals.json  the packages that may ship although their licence is not a permissive one
 test/               node:test tests of the staging and the build script (no build needed)
-src-tauri/          the Rust shell: Cargo.toml, tauri.conf.json, src/, ui/ (its own two pages), icons/,
+src-tauri/          the Rust shell: Cargo.toml, tauri.conf.json, src/, ui/ (its own pages: starting, problem,
+                    connect, unreachable), capabilities/ (which commands they may call), icons/,
                     nsis/ (the installer's hook: an update removes the old server folder first)
 staged/             made by stage.mjs (git-ignored)
 ```
@@ -161,7 +164,7 @@ Moving a data folder from a build older than the setup work (one with a
 profile but no `setup` row): bring the setup in before this build first
 starts on it, with `npm run import:supabase -w @job-hound/server -- --setup
 <your setup file> --from-folder <a folder>` (or a sign-in import), or with ↑
-Import in ⚙ Agent → Setup straight after it starts. Until a setup is stored the
+Import in Agent → Setup straight after it starts. Until a setup is stored the
 scheduler starts no weekly search and the status says why; Run now still runs,
 on the defaults (3-bedroom housing, no employer packs, none of your own
 places), says so in its log, and leaves the location figures on tracked roles
@@ -237,6 +240,16 @@ may be part way through a write.
   If it cannot start, or stops 3 times within 5 minutes, a problem page shows
   what went wrong and the last lines of `server.log`, with Try again, Open the
   log folder and Quit.
+- When the app ends, or changes over to another computer, its server stops
+  first, then whatever still runs from the app's own server folder. The rest
+  of what the server started is left alone after a clean stop: signing in to
+  an AI program opens the user's own browser, and when none was running that
+  whole browser is a descendant of the server's. After a server that did not
+  stop cleanly the rest ends too (the AI programs of a task nobody waits
+  for), except a browser: a program in the folder of one registered with
+  Windows, or one with a window on the screen. While the app runs, all of
+  them are in a Job Object that ends them if the app itself is killed or
+  crashes, a browser included (`src-tauri/src/job.rs`).
 
 - Links to other sites open in the default browser, and so does a new
   window the page opens on its own server (through a one-time link);
@@ -264,6 +277,97 @@ see the top of `src-tauri/src/main.rs`):
 
 To run a stage by hand: `<stage>/node.exe <stage>/apps/server/src/index.mjs`
 (in a Windows terminal it prints a one-time link that opens it in a browser).
+
+## Opening another computer's Job Hound
+
+Job Hound keeps one list on one computer, the main one. The app on another
+computer can open that list: its window shows the main computer's own page
+(`http://<address>/`), as a paired phone's browser does, and no server runs
+on this computer.
+
+- **Connecting.** The tray's **Connect to another computer…** (or a page of
+  this computer's own server that goes to `/desktop/connect`) opens the
+  connect page: the address the main computer shows and, unless this computer
+  is paired already, the code. The app takes numbers on a Tailscale network
+  (100.64.0.0/10) or a private one (10/8, 172.16/12, 192.168/16) and names
+  that stand for such numbers, with or without `http://` and a port (8787
+  when none is given), and refuses everything else: https, a path, a name and
+  password, this computer itself, IPv6. It then asks the address for its
+  health answer and needs a Job Hound with health API 2 or newer. An address
+  on a home network is not encrypted; the page says so and wants a second
+  press. If a task runs in this computer's own server, a question comes
+  first. Then the choice is saved, the server is stopped with everything it
+  started, and the window opens the main computer's page, on its pairing page
+  (`/pair?code=…`) when a code was typed. If part of the server does not
+  stop, the choice is taken back and the server started again. **Cancel**, or
+  closing the page, stops it at any step until the choice is saved; after
+  that Cancel says it is too late. A Job Hound server the app did not start
+  (`npm start`, say) would go on searching, so while one runs on the data
+  folder the app does not connect. It knows one by its proof (see Run), by
+  its hold on `run.lock`, or because the app's own server ended with code 20.
+- **Only through Tailscale.** What answers at the address gets the window,
+  and with it the pass this computer was paired with. While Tailscale is off,
+  Windows sends traffic for its addresses out over the ordinary network,
+  where a stranger can answer. So such an address counts only while this
+  computer's way to it starts at Tailscale's own adapter (`tailscale.rs`; the
+  adapter is known as the server knows it, by its name or an address of
+  Tailscale's IPv6 range, here only one set on this computer and not one a
+  network announced). This is asked again each time before the window is sent
+  there: at start, when it is opened again, and when the page loads itself
+  again or follows a link of its own. It is not asked for the requests of a
+  page that is already open.
+- **What decides it.** `desktop.json` has `"connect": { "url":
+  "http://100.64.0.10:8787" }`, and `"homeNetworkAccepted": true` beside the
+  address once the user went on after the "not encrypted" question. An address
+  that is on a home network, or a name that stands for one today, opens only
+  with that. Any value of `connect`, `null` too, means that
+  this computer opens another one's list, and no server is started or
+  attached to and the data folder is not read, whatever else happens: the
+  code that starts a server needs a value (`settings::Local`) that only
+  settings without a `connect` give. A value with no address that can be used
+  opens the connect page. A file that is not JSON any more but still has the
+  word `connect` in it counts as connected too, and is left as it is until
+  the user chooses again; one that is there but cannot be read shows the
+  problem page and starts nothing. That page then also has **Use this
+  computer on its own**, which asks first and writes a new file, or says that
+  it could not.
+- **When it cannot be reached.** A page says so and what to check: Tailscale
+  for a Tailscale number, the network for a home one, both for a name. It
+  says so plainly when it is this computer's Tailscale that is not connected,
+  and when the address is on a home network the user has not accepted. It asks
+  again every 5 seconds and opens the app by itself once the main computer
+  answers; it has Try again, Change address and Use this computer on its own.
+  The app never goes back to this computer's list by itself. No window comes
+  by itself after `--hidden`, or once the window or that page was closed; the
+  main computer is not asked then either. The window that does come by itself
+  does not take the focus from another program; it has it only when the page
+  it replaces had it.
+- **When the page does not come.** After 10 s without the page the main
+  computer is asked for its health answer. No answer: the page above. An
+  answer: the window is sent there once more, and after another 10 s without
+  the page the page above takes its place. An error page of the web view's
+  own counts as not reached at once. After each such failure the app waits
+  longer before it opens the window by itself again, up to a minute. A
+  connection lost while the page is open is left to the page.
+- **The window** stays on the main computer's address. Links to other sites
+  open in the default browser; a new window on the main computer's own address
+  is refused, since another browser would need a pairing of its own (downloads
+  are saved as always). It gets no one-time link, may
+  call no command of the shell, and is not told that the shell can connect;
+  the page of this computer's own server is, by `window.__JH_DESKTOP__`
+  (`{ connect: true }`).
+- **Going back.** **Use this computer on its own…**, in the tray menu and on
+  the page that says the main computer cannot be reached, asks once, removes
+  `connect` and starts this computer's own server again. What was saved here
+  is still here.
+- **The tray** then has **Connected to 100.64.0.10**, **Change address…** (the
+  connect page with the address filled in; the window stays as it is until a
+  new one is chosen) and Use this computer on its own…, in place of Open in
+  browser and Connect to another computer….
+  Quit, `--quit`, starting the program again, Start when I sign in and the
+  app's own updates work as always.
+
+`desktop.log` names the main computer's address, never a code.
 
 ## Updates
 
@@ -315,9 +419,9 @@ GitHub repository carries the Windows installer, its signature (`.sig`) and
   again.
 - **Restart to update.** If a task is running in the server this app
   started, the quit question comes first, and **Keep running** cancels the
-  update for now. Then the app stops its server and ends anything the server
-  left running (its Job Object), so no `node.exe` or server file is in use,
-  writes `"updateStarted"` in desktop.json, and hands over to `cmd.exe` (from
+  update for now. Then the app stops its server and ends anything that still
+  runs from its server folder, so no `node.exe` or server file is in use
+  (what else the server started is left as on any quit: see Run), writes `"updateStarted"` in desktop.json, and hands over to `cmd.exe` (from
   the system folder, working in it, every program named by its full path),
   which waits for the app to end, runs the installer in passive mode (a
   progress bar, no questions; `/P /UPDATE /R`) and waits for it. Before it
@@ -619,7 +723,7 @@ names the shell's folders.
 | What | Where |
 | --- | --- |
 | Job Hound's data (the same as `npm start`) and its key, `local-key.json`; `run.json` and `run.lock` while a server runs on it | `%APPDATA%\JobHound` |
-| The shell's settings: `desktop.json` (a fallback port, whether the close notice was shown, `"updates": false` when Update automatically is off, `"updateStarted"` from a restart to update until the next start reads it) and `window-state.json` (the window's size and place) | `%APPDATA%\com.jobhound.desktop` |
+| The shell's settings: `desktop.json` (a fallback port, whether the close notice was shown, `"connect"` on a computer that opens another one's Job Hound, with `"homeNetworkAccepted"` in it when that is over a home network, `"updates": false` when Update automatically is off, `"updateStarted"` from a restart to update until the next start reads it) and `window-state.json` (the window's size and place) | `%APPDATA%\com.jobhound.desktop` |
 | A downloaded update, until the restart (only the newest; removed by the next check) | `%LOCALAPPDATA%\com.jobhound.desktop\updates` |
 | Logs: `desktop.log` (the shell) and `server.log` (the server's output), each rolled to `.1` at 5 MB (emptied instead, with a line saying so, when another program holds it open) | `%LOCALAPPDATA%\com.jobhound.desktop\logs` |
 | The web view's profile (the app's local copy, its service worker) | `%LOCALAPPDATA%\com.jobhound.desktop\EBWebView` |
@@ -631,14 +735,18 @@ Uninstalling does not remove `%APPDATA%\JobHound`.
 
 ```
 npm run verify         # scripts/verify.mjs: starts the built program with a temporary data folder and a
-                       # test port, drives the real window and prints a line per check (--help for options).
+                       # test port, drives the real window and prints a line per check (--help for options;
+                       # --only <groups> runs some of it, such as --only connect).
                        # First run: the walk-through shows at Welcome, Next and Finish later are stored by
                        # the server, Finish setup opens it again (never Finish, which switches the search on)
 node scripts/verify.mjs --installer "src-tauri/target/release/bundle/nsis/Job Hound_0.1.0_x64-setup.exe"
                        # the install cycle: installs silently into a temporary folder, checks the
                        # installed program the same way, uninstalls, and checks nothing is left
 npm test               # the staging tests (closure, prune rules, licences and approvals, guard), the
-                       # build script's remap and scan, the shell's plugin wiring, the server's side of
+                       # build script's remap and scan, the shell's wiring read from its sources (plugins,
+                       # commands and the pages that may call them, one-time links, what may start a
+                       # server, what the log may hold), the shell's own pages' scripts run in a small
+                       # stand-in for a page (shell-pages.test.mjs), the server's side of
                        # test/fixtures/server-identity.json (data folder, proof, exit code 20, the key's
                        # cookies, page tokens, headers and tickets), the scripts' program header, then one
                        # slow test that stages for real and runs --check; JOB_HOUND_SKIP_SLOW=1 skips it
@@ -669,6 +777,45 @@ release asked first), `lib/sign.mjs` and the signature check against
 throwaway keys made by `tauri signer`, and the release workflow and the
 installer's hook read as text. A real build runs only in a trial (Making a
 release).
+
+Opening another computer's Job Hound is the `connect` group (`node
+scripts/verify.mjs --only connect`, about half a minute). The main computer is
+a second real server, from the same files, with a data folder and a port of its
+own; the program reaches it at this computer's own Tailscale address, which
+that server takes for another device, so the pairing is a real one. Without
+Tailscale those checks are "not checked". It goes to `/desktop/connect`, types
+the address and the code into the connect page, pairs, and looks at both sides:
+the roles, one added in the window, the commands the page may not call, `/open`
+refused, the code in no log, and no server, `run.json` or write in this
+computer's data folder. Then it stops and starts the main server around
+restarts of the program (the page that says it cannot be reached, the app back
+by itself, `--hidden`), answers the program's own questions (Keep running, Stay
+connected, Use on its own) and finds this computer's list as it was. The main
+server runs on the Node that runs the script: Windows asks about each program
+file that listens on a network for the first time, and may ask about that one
+once.
+
+`connect-more` (about two minutes) has what goes wrong, with a small stand-in
+for the main computer where a real one would behave too well: a Tailscale
+address this computer's Tailscale does not carry (nothing opens, the page says
+why), a home address before and after the user accepts it, Cancel while the
+main computer is slow to answer, closing the connect page while the question
+about a running task is up, the tray's Change address…, a page that never
+comes although the health answer does (asked for twice, then the page that
+says it cannot be reached), and a window that comes back while the user types
+in another program (the focus stays there). `unread` has a `desktop.json`
+that cannot be read and the way on from the problem page, and connecting
+while a server the program did not start runs. `leftovers` has a stand-in for
+the browser a sign-in opens (a program with a window, and a second process of
+it without one), a helper in the server folder and an AI program elsewhere,
+and looks at which of them outlive a quit, a server that does not stop when
+told, and the change to another computer and back.
+
+None of them checks a second computer on the network, Tailscale switched off
+(the check uses an address Tailscale does not carry), or a real browser
+opened by a real sign-in; the rules behind them are unit-tested
+(`tailscale.rs`, `connect.rs`, `remote.rs`, `switch.rs`, `settings.rs`,
+`nav.rs`, `tray.rs`, `job.rs`).
 
 A second Windows account cannot be driven from here, so `verify.mjs` stands
 one in: a real Job Hound server with a data folder of its own on the app's

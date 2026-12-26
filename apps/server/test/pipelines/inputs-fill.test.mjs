@@ -228,7 +228,7 @@ describe("fillInputs: reads what the task was started without", () => {
     env = setup();
     for (const path of ["tailored/nope/Resume.docx", "../../outside.docx", "C:/Windows/win.ini"]) {
       const task = bareTask({ kind: "apply", options: { docs: { resume: { name: "Resume.docx", path } } } });
-      await assert.rejects(() => fillInputs(task, env.ctx), /"Resume\.docx" could not be found in your documents\. Upload it again in ⚙ Agent → Resume & CV\./);
+      await assert.rejects(() => fillInputs(task, env.ctx), /"Resume\.docx" could not be found in your documents\. Upload it again in Agent → Documents\./);
     }
   });
 
@@ -378,10 +378,10 @@ describe("fillInputs for an application: what gets uploaded", () => {
 
 // The sentences that send the user to upload a document name the place the
 // app has for it. The app has no "Settings" page; its documents are under
-// ⚙ Agent → Resume & CV.
+// Agent → Documents.
 test("the server's sentences name the app's own place for documents, and no page the app doesn't have", async () => {
   const { DOCUMENTS_PLACE } = await import("../../src/pipelines/inputs.mjs");
-  assert.equal(DOCUMENTS_PLACE, "⚙ Agent → Resume & CV");
+  assert.equal(DOCUMENTS_PLACE, "Agent → Documents");
   const src = new URL("../../src/", import.meta.url);
   const files = fs.readdirSync(src, { recursive: true }).filter(f => String(f).endsWith(".mjs"));
   assert.ok(files.length > 10);

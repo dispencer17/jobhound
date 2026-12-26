@@ -6,9 +6,9 @@ import { RuntimeError } from "../contracts.mjs";
 
 // Pay-as-you-go API keys would bill the API instead of the user's Google
 // subscription sign-in; both CLIs prefer a key when one is in the environment.
-const API_KEY_VARS = ["GEMINI_API_KEY", "GOOGLE_API_KEY"];
+const API_KEY_VARS = Object.freeze(["GEMINI_API_KEY", "GOOGLE_API_KEY"]);
 
-function inspectWith(driver, located) {
+function inspectWith(driver, located, loginArgs = null) {
   return {
     id: driver.id,
     displayName: driver.displayName,
@@ -17,6 +17,7 @@ function inspectWith(driver, located) {
     binaryPath: located.path,
     installHint: driver.installHint,
     loginHint: driver.loginHint,
+    loginCommand: located.path && loginArgs ? { command: located.path, args: loginArgs } : null,
     // A configured path that is wrong is said so, rather than "not installed".
     ...(located.error ? { error: located.error } : {})
   };
@@ -34,6 +35,14 @@ export const AntigravityDriver = {
   // message), and `agy acp --login` is its terminal sign-in for machines
   // without a browser (agy 1.5.26 changelog and `agy acp --help`).
   loginHint: "Run `agy` in a terminal once and sign in with Google (no browser, e.g. over SSH: `agy acp --login`).",
+  installer: Object.freeze({
+    win32: Object.freeze({ url: "https://antigravity.google/cli/install.ps1", from: "antigravity.google" })
+  }),
+  pathVariable: "AGY_BINARY",
+  apiKeyVars: API_KEY_VARS,
+  // `agy login` opens the browser and also reads a code (or the whole address
+  // the browser ended up at) for when that does not find its way back.
+  signInTakesCode: true,
 
   locate(config = {}) {
     return locateBinary({
@@ -48,7 +57,7 @@ export const AntigravityDriver = {
   },
 
   inspect(config = {}) {
-    return inspectWith(this, this.locate(config));
+    return inspectWith(this, this.locate(config), ["login"]);
   },
 
   create(config = {}) {
@@ -88,6 +97,13 @@ export const GeminiCliDriver = {
   description: "Uses Google Gemini CLI (`gemini --acp`) with your Google account.",
   installHint: "npm install -g @google/gemini-cli",
   loginHint: "Run `gemini` in a terminal once and sign in with your Google account.",
+  // Google moved personal plans from Gemini CLI to Antigravity (June 2026), so
+  // someone who does not have it already is better off with that one. There is
+  // no installer to run (npm only) and no command that only signs in.
+  offered: false,
+  pathVariable: "GEMINI_CLI_BINARY",
+  apiKeyVars: API_KEY_VARS,
+  signInTakesCode: false,
 
   locate(config = {}) {
     return locateBinary({

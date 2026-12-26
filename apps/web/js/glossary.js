@@ -58,7 +58,7 @@ export function gloss(t) {
 // What each built-in factor measures. A factor of the user's own carries its
 // own note in the setup.
 export const METHOD = {
-  comp: "Estimated total comp vs the pay target in your 👤 Profile. Sources: posted ranges first, then levels.fyi ladders, Glassdoor percentiles and startup benchmarks.",
+  comp: "Estimated total comp vs the pay target in your Profile. Sources: posted ranges first, then levels.fyi ladders, Glassdoor percentiles and startup benchmarks.",
   rolefit: "How closely your background matches the posting's must-haves — scored by your agent against your profile and resume.",
   affordability: "Cost-of-living index vs U.S.=100 and vs your home city, plus the cost of housing the size you chose in Setup. Higher = more affordable. Source: BestPlaces, Zillow/Redfin.",
   schools: "Public district ratings (Niche/GreatSchools) plus private & charter options nearby. Higher = better.",
@@ -74,22 +74,20 @@ export const METHOD = {
 
 export const METRIC_LABELS = {
   comp: "Compensation", rolefit: "Role fit", affordability: "Affordability", schools: "Schools",
-  airport: "Airport", wlb: "Work-life balance", turnover: "Stability (low turnover)",
-  pace: "Pace (non-bureaucratic)", mobility: "Upward mobility", raise: "Raise by year 3",
+  airport: "Airport", wlb: "Work-life balance", turnover: "Stability",
+  pace: "Pace", mobility: "Upward mobility", raise: "Raise by year 3",
   springboard: "Springboard", startup: "Startup potential"
 };
-
-export const METHOD_MATCH = "Weighted average of this role's 1–10 sub-scores using your Priorities sliders, rescaled to 0–100. Tap ⚖ Priorities to adjust.";
 
 // How factors are grouped on screen (the Priorities panel, the radar
 // sections, the role's detail), in this order. `keys` are the built-in
 // factors of each group; setup-store.js adds the user's own: a factor scored
 // per city joins "Location & home", one scored per role joins "Yours".
 export const GROUPS = [
-  { key: "career", label: "Career & Compensation", color: "#7c93f9", keys: ["comp", "rolefit", "raise", "springboard", "startup", "mobility"] },
-  { key: "location", label: "Location & home", color: "#f6ad55", keys: ["affordability", "schools", "airport"] },
-  { key: "company", label: "Company & Culture", color: "#4fd1c5", keys: ["wlb", "turnover", "pace"] },
-  { key: "yours", label: "Yours", color: "#b794f4", keys: [] }
+  { key: "career", label: "Career and pay", keys: ["comp", "rolefit", "raise", "springboard", "startup", "mobility"] },
+  { key: "location", label: "Location and home", keys: ["affordability", "schools", "airport"] },
+  { key: "company", label: "Company and culture", keys: ["wlb", "turnover", "pace"] },
+  { key: "yours", label: "Yours", keys: [] }
 ];
 
 // Priority presets: templates over the built-in factors only. Applying one

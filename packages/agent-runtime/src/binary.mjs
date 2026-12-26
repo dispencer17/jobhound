@@ -3,7 +3,7 @@
 // directly, and npm's global installs are .cmd shims), kills the whole process
 // tree on shutdown, and strips API-key env vars so local drivers bill to the
 // user's subscription instead of pay-as-you-go API credits.
-import { statSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { statSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import { join, dirname, extname, resolve as resolvePath, isAbsolute } from "node:path";
 import { homedir } from "node:os";
@@ -209,8 +209,10 @@ export function defaultCliDirs(kind) {
       ? [join(localApp, "agy", "bin"), ...common]
       : [join(home, ".agy", "bin"), ...common];
   }
-  if (kind === "codex" || kind === "gemini") {
-    return common;
+  if (kind === "codex") {
+    // Where Codex's own installer (chatgpt.com/codex/install.ps1) puts it. The
+    // folder goes on PATH only for programs started after the install.
+    return isWin ? [join(localApp, "Programs", "OpenAI", "Codex", "bin"), ...common] : common;
   }
   if (kind === "claude") {
     // ~/.local/bin is where the native installer puts claude(.exe); WinGet
@@ -374,6 +376,16 @@ export function spawnCli(binary, args = [], { cwd, env, stdio = ["pipe", "pipe",
   });
 }
 
+/**
+ * The full path of a program that is part of Windows ("taskkill.exe"), so that
+ * one of the same name somewhere on PATH is never run in its place.
+ * @param {...string} parts the path below System32
+ * @returns {string}
+ */
+export function windowsSystemProgram(...parts) {
+  return join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows", "System32", ...parts);
+}
+
 function hasExited(proc) {
   return !proc || proc.exitCode !== null || proc.signalCode !== null || proc.pid === undefined;
 }
@@ -413,9 +425,8 @@ export async function killProcessTree(proc, { graceMs = 0 } = {}) {
   if (graceMs > 0 && await waitForExit(proc, graceMs)) return;
 
   if (isWin) {
-    const taskkill = join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows", "System32", "taskkill.exe");
     await new Promise(resolve => {
-      execFile(taskkill, ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () => resolve());
+      execFile(windowsSystemProgram("taskkill.exe"), ["/pid", String(proc.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () => resolve());
     });
     if (await waitForExit(proc, 2000)) return;
     // taskkill could not do it (missing, or the tree was already half gone).
@@ -432,6 +443,145 @@ export async function killProcessTree(proc, { graceMs = 0 } = {}) {
   signalGroup("SIGTERM");
   if (await waitForExit(proc, 1500)) return;
   signalGroup("SIGKILL");
+  await waitForExit(proc, 1000);
+}
+
+// ─── Ending a program, and not what it opened ────────────────────────────────
+
+// PowerShell starts slowly on a busy computer.
+const PROCESS_LIST_TIMEOUT_MS = 10000;
+// 0001-01-01, where .NET's clock starts, to 1970-01-01, in milliseconds.
+const DOTNET_EPOCH_MS = 62135596800000;
+
+// Every process on this computer (Windows), or null when it cannot be had:
+// { pid, parent, started, name, path }. started: ms since 1970. Asked of
+// PowerShell, because new Windows has no wmic and tasklist names no parents.
+function listProcesses() {
+  const script = [
+    // Else a path with a letter beyond plain English comes out garbled. A
+    // locked-down computer does not allow it; the names still come through.
+    "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}",
+    "Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name, ExecutablePath | Where-Object CreationDate | " +
+      "ForEach-Object { ($_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks, $_.Name, $_.ExecutablePath) -join [char]9 }"
+  ].join("; ");
+  return new Promise(resolve => {
+    execFile(
+      windowsSystemProgram("WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      // PowerShell 7's PSModulePath keeps this one from loading Get-CimInstance.
+      { windowsHide: true, timeout: PROCESS_LIST_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: cleanEnv(["PSModulePath"]) },
+      (err, stdout) => {
+        const list = String(stdout || "").split(/\r?\n/).map(line => line.split("\t")).filter(f => f.length === 5).map(([pid, parent, ticks, name, path]) =>
+          ({ pid: Number(pid), parent: Number(parent), started: Number(ticks) / 10000 - DOTNET_EPOCH_MS, name, path }));
+        resolve(err || !list.length ? null : list);
+      }
+    );
+  });
+}
+
+/**
+ * Which programs a .cmd / .bat launcher counts as its own, so that they end
+ * with it: cmd.exe and node.exe, whatever lies right beside the launcher or
+ * beside the file it starts, and, for an npm or pnpm launcher, anything in the
+ * node_modules folder its package is in. Everything else (a browser) is not.
+ *
+ * @param {string} launcher absolute path of the .cmd / .bat
+ * @returns {(program: { name: string, path: string }) => boolean}
+ */
+export function launcherPrograms(launcher) {
+  // Windows names a running program by its real path, never through a link or
+  // a short name.
+  const spellings = dir => {
+    const all = [dir];
+    try { all.push(realpathSync.native(dir)); } catch { /* not there */ }
+    return all.map(d => d.toLowerCase());
+  };
+  const target = cmdShimTarget(launcher);
+  const beside = new Set([launcher, target].filter(Boolean).flatMap(file => spellings(dirname(file))));
+  const modules = /^.*?\\node_modules(?=\\)/i.exec(target)?.[0];
+  const inside = modules ? spellings(modules).map(dir => `${dir}\\`) : [];
+  return ({ name, path }) => {
+    if (/^(?:cmd|node)\.exe$/i.test(name)) return true;
+    const file = String(path || "").toLowerCase();
+    return file !== "" && (beside.has(dirname(file)) || inside.some(dir => file.startsWith(dir)));
+  };
+}
+
+/**
+ * The running processes a launcher's own programs make up: started by one of
+ * `ancestors` or by one found here, and `own`. Below one that is not its own
+ * nothing is looked at.
+ *
+ * @param {Array<{ pid: number, parent: number, started: number, name: string, path: string }>} processes
+ * @param {Map<number, { started: number, ended: number }>} ancestors by process
+ *   id. Windows gives an id out again once a process is gone, and a process
+ *   keeps the id of a parent that is: only one that was started while the
+ *   parent ran is its child.
+ * @param {(program: { name: string, path: string }) => boolean} own see launcherPrograms()
+ * @returns {Array<object>} from `processes`, parents before their children
+ */
+export function launcherChain(processes, ancestors, own) {
+  const known = new Map(ancestors);
+  return [...processes].sort((a, b) => a.started - b.started).filter(p => {
+    const parent = known.get(p.parent);
+    if (!parent || p.started < parent.started || p.started > parent.ended || !own(p)) return false;
+    known.set(p.pid, { started: p.started, ended: Infinity });
+    return true;
+  });
+}
+
+// End a running .cmd launcher and its own programs. When the processes cannot
+// be listed, only the launcher's cmd.exe is ended, by the caller.
+async function endLauncher(proc, launcher) {
+  const own = launcherPrograms(launcher);
+  const ended = new Map();
+  // Looked at again until a look finds nothing more: a program can start the
+  // next one between the look and its end.
+  for (let round = 0; round < 3; round++) {
+    const processes = await listProcesses();
+    if (!processes) return;
+    let left;
+    if (round === 0) {
+      const root = processes.find(p => p.pid === proc.pid);
+      if (!root || hasExited(proc)) return;
+      left = [root, ...launcherChain(processes, new Map([[root.pid, { started: root.started, ended: Infinity }]]), own)];
+    } else {
+      left = launcherChain(processes, ended, own);
+      if (!left.length) return;
+    }
+    // From the top down, so that none is started again by the one above it.
+    for (const { pid, started } of left) {
+      try { process.kill(pid); } catch { /* already gone */ }
+      ended.set(pid, { started, ended: Date.now() });
+    }
+  }
+}
+
+/**
+ * Stop a program started with spawnCli(), and only the program: what it opened
+ * for the user goes on. For a sign-in, because the browser that shows the
+ * sign-in page is a child of the program when none was open before, and holds
+ * all the user's tabs. Resolves once the program is gone (or after a few
+ * seconds if the system would not end it); never rejects. See killProcessTree()
+ * for ending everything.
+ *
+ *   A program:            that one process.
+ *   A .cmd/.bat launcher: cmd.exe, and below it every process that is the
+ *                         launcher's own (launcherPrograms()). Takes a second
+ *                         or two, because Windows has to be asked what runs.
+ *   macOS and Linux:      that one process, SIGTERM and after 1.5 s SIGKILL. A
+ *                         launcher written in Node passes SIGTERM on.
+ *
+ * @param {import("node:child_process").ChildProcess} proc
+ * @param {string} binary what spawnCli() was given
+ * @returns {Promise<void>}
+ */
+export async function killProgram(proc, binary) {
+  if (hasExited(proc)) return;
+  if (isWin && /\.(cmd|bat)$/i.test(String(binary))) await endLauncher(proc, String(binary));
+  try { proc.kill(); } catch { /* already gone */ }
+  if (await waitForExit(proc, 1500)) return;
+  try { proc.kill("SIGKILL"); } catch { /* already gone */ }
   await waitForExit(proc, 1000);
 }
 

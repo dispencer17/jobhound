@@ -229,6 +229,14 @@ describe("the real server serving apps/web", () => {
       }
       assert.deepEqual(missing, [], `a paired phone could not load: ${missing.join(", ")}`);
     });
+
+    // What makes a page left open offer its Refresh notice: the same number
+    // the page it would load now carries.
+    test("the health answer has the build number of the web app being served", async () => {
+      const { APP_BUILD } = await import("../../../web/js/version.js");
+      assert.equal((await phone("/api/health")).json.webBuild, APP_BUILD);
+      assert.equal((await get("/api/health", local)).json.webBuild, APP_BUILD);
+    });
   });
 
   describe("a phone that has not been paired", () => {

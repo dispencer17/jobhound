@@ -13,11 +13,25 @@ import { RuntimeError } from "./contracts.mjs";
  *
  * A driver is a plain object:
  *   id, displayName, protocol, installHint, loginHint   — strings
- *   inspect(config) → { installed: boolean, binaryPath?: string, error?: string, ... }
+ *   installer?       — { [process.platform]: { url, from, env? } }: the maker's own
+ *       installer, a PowerShell script at a fixed https address (so "win32" is
+ *       the only system that can have one); from: its host, to show to the user;
+ *       env: variables it wants. See AgentRuntime.startSetup().
+ *   pathVariable?    — the environment variable that sets the program's path. In
+ *       force, it is used and nothing else, so an install would change nothing.
+ *   apiKeyVars?      — the API-key variables kept from the maker's installer and
+ *       the program's update and sign-in.
+ *   signInTakesCode? — true when loginCommand reads a pasted code from its input.
+ *   offered?         — false: do not suggest it to someone who does not have it.
+ *   inspect(config) → { installed: boolean, binaryPath?: string, error?: string,
+ *       loginCommand?: Command | null, updateCommand?: Command | null, ... }
  *       Cheap and local: is the CLI / SDK on this machine? May be async. Must
  *       not start the CLI. `error` explains a problem the user can fix (for
  *       example locateBinary()'s "Custom path not found: ..."); it is shown
  *       as the catalog entry's `error`. A throw becomes status "error".
+ *       Command is { command, args, env? }: what signs the user in to the
+ *       program found, and what updates it (with needsUpdate: true, when it is
+ *       too old to use). canInstall: false when the installer would not help.
  *   create(config) → adapter   (may be async; `config` is the host's settings
  *       for this provider, as given to ProviderRegistry.configure)
  *
@@ -75,9 +89,23 @@ export const PROVIDER_STATUSES = Object.freeze([
 
 const TIMED_OUT = Symbol("timed out");
 
+const cloneCommand = c => c && { ...c, args: [...(c.args || [])], ...(c.env ? { env: { ...c.env } } : {}) };
+
 function cloneEntry(entry) {
   // A fresh copy for every caller, so nobody can change the cached one.
-  return { ...entry, models: entry.models.map(m => ({ ...m })) };
+  return {
+    ...entry,
+    loginCommand: cloneCommand(entry.loginCommand),
+    updateCommand: cloneCommand(entry.updateCommand),
+    models: entry.models.map(m => ({ ...m }))
+  };
+}
+
+// Has the user said where the program is, in the settings or with the driver's
+// variable? Then that is the only place looked, whether it is right or not.
+function hasOwnPath(driver, cfg) {
+  const set = value => typeof value === "string" && value.trim() !== "";
+  return set(cfg.binaryPath) || (!!driver.pathVariable && set(process.env[driver.pathVariable]));
 }
 
 /**
@@ -237,6 +265,7 @@ export class ProviderRegistry {
 
   _baseEntry(driver, cfg, base = {}) {
     const enabled = cfg.enabled !== false;
+    const installer = driver.installer?.[process.platform] || null;
     return {
       displayName: driver.displayName || driver.id,
       protocol: driver.protocol || "",
@@ -245,6 +274,12 @@ export class ProviderRegistry {
       installHint: driver.installHint || "",
       loginHint: driver.loginHint || "",
       ...base,
+      loginCommand: base.loginCommand || null,
+      updateCommand: base.updateCommand || null,
+      canInstall: !!installer && base.canInstall !== false && !hasOwnPath(driver, cfg),
+      installFrom: installer?.from || "",
+      offered: driver.offered !== false,
+      signInTakesCode: driver.signInTakesCode === true,
       id: driver.id,
       enabled,
       status: !enabled ? "disabled" : !base.installed ? "not_installed" : "installed",
@@ -357,7 +392,13 @@ export class ProviderRegistry {
    *   the wait for this call.
    * @returns {Promise<object | null>} null for an unknown provider id. Entry:
    *   `{ id, displayName, protocol, installed, binaryPath, installHint, loginHint,
+   *      canInstall, installFrom, offered, loginCommand, updateCommand, signInTakesCode,
    *      enabled, status, authenticated, models, error, probed, timedOut }`
+   *   and whatever else the driver's inspect() adds.
+   *   canInstall: there is an installer for this system, and the user has not
+   *   set a path of their own. installFrom: the host it comes from, or "".
+   *   loginCommand / updateCommand: `{ command, args, env? }`, or null.
+   *   offered, signInTakesCode: see the driver contract above.
    *   status: one of PROVIDER_STATUSES. probed: the entry answers a full check
    *   (models were asked for, or there was nothing more to ask because the
    *   provider is disabled, not installed or could not be inspected); false for
@@ -395,7 +436,10 @@ export class ProviderRegistry {
     // Keep what an earlier look already established (where the binary is).
     const known = st.gen === run.gen ? (st.quick?.entry || st.full?.entry || null) : null;
     const entry = this._baseEntry(driver, run.cfg, known
-      ? { installed: known.installed, binaryPath: known.binaryPath, protocol: known.protocol }
+      ? {
+        installed: known.installed, binaryPath: known.binaryPath, protocol: known.protocol,
+        loginCommand: known.loginCommand, updateCommand: known.updateCommand, canInstall: known.canInstall
+      }
       : {});
     if (entry.enabled) entry.status = "error";
     entry.error = `${entry.displayName} did not answer within ${Math.round(softMs / 100) / 10} s. ` +

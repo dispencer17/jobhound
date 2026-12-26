@@ -18,8 +18,10 @@
 // The settings routes with the store's stamp rules, the setup route with the
 // server's own check (domain/setup.mjs checkSetup: a refusal is a 400 with its
 // sentence; a phone gets the route's 403), the catalogue the server builds
-// (routes/setup.mjs catalog()), health, providers (with their switches),
-// models and documents. Everything else is a 404.
+// (routes/setup.mjs catalog()), health, providers (with their switches, and
+// what the Install and Sign in buttons start: one job per program, as
+// jh.setup holds it, never shown to a phone), models and documents.
+// Everything else is a 404.
 import { checkSetup } from "../server/src/domain/setup.mjs";
 import { catalog, PHONE_REFUSAL } from "../server/src/http/routes/setup.mjs";
 
@@ -181,10 +183,10 @@ export const jh = {
   rows: new Map(), calls: [], trusted: true, reachable: true,
   // A window on the computer that Job Hound does not let in (any more).
   locked: false,
-  providers: [], documents: [], catalogDown: false,
+  providers: [], setup: {}, documents: [], catalogDown: false,
   reset() {
     this.rows = new Map(); this.calls = []; this.trusted = true; this.reachable = true; this.locked = false;
-    this.providers = []; this.documents = []; this.catalogDown = false;
+    this.providers = []; this.setup = {}; this.documents = []; this.catalogDown = false;
   },
   set(key, payload, updated_at = "2026-12-10T00:00:00.000Z") { this.rows.set(key, { key, payload, updated_at }); },
   payload(key) { return this.rows.get(key)?.payload ?? null; },
@@ -208,7 +210,17 @@ globalThis.fetch = async (url, init = {}) => {
     if (jh.catalogDown) return reply(500, { ok: false, error: "Job Hound could not build the catalogue." });
     return reply(200, { ok: true, ...JSON.parse(JSON.stringify(catalog())) });
   }
-  if (path === "/api/providers") return reply(200, { ok: true, providers: structuredClone(jh.providers), models: [], fetchedAt: "2026-12-17T10:00:00.000Z", config: {} });
+  if (path === "/api/providers") return reply(200, { ok: true, providers: structuredClone(jh.providers), models: [], fetchedAt: "2026-12-17T10:00:00.000Z", config: {}, ...(jh.trusted ? { setup: structuredClone(jh.setup) } : {}) });
+  const job = /^\/api\/providers\/([\w-]+)\/setup(\/code)?$/.exec(path);
+  if (job) {
+    const [, id, code] = job;
+    if (!jh.trusted) return reply(403, { ok: false, error: "A program can only be installed or signed in to on the computer Job Hound runs on." });
+    if (code) return jh.setup[id]?.state === "running" ? reply(200, { ok: true, id }) : reply(409, { ok: false, error: "Nothing is waiting for a code." });
+    if (method === "DELETE") { delete jh.setup[id]; return reply(200, { ok: true, id, setup: null }); }
+    if (jh.setup[id]?.state === "running") return reply(409, { ok: false, error: "That is already running." });
+    jh.setup[id] = { action: body.action, state: "running", startedAt: new Date().toISOString(), url: "", takesCode: false, message: "", detail: "" };
+    return reply(202, { ok: true, id, setup: structuredClone(jh.setup[id]) });
+  }
   const pm = /^\/api\/providers\/([\w-]+)$/.exec(path);
   if (pm && method === "PUT") {
     const p = jh.providers.find(x => x.id === pm[1]);

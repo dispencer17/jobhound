@@ -1,4 +1,4 @@
-// The ⚙ Agent panel's two server-backed sections, the schedule's status line,
+// The Agent panel's two server-backed sections, the schedule's status line,
 // and the connection the app reports — all against the REAL server:
 //   · AI providers & models: the section reads the list, saves a model choice
 //     (or is refused one that isn't offered), switches a provider off, and the
@@ -6,7 +6,7 @@
 //   · a scheduled search held back because no AI model can be reached: Run now
 //     says "Search skipped", the status line gives the server's reason, and
 //     both clear once a provider is ready (the real scheduler)
-//   · Phone access: on and off from the computer, a pairing code; a phone is
+//   · Phones and other computers: on and off from the computer, a pairing code; a phone is
 //     refused until it pairs, then loads the data; a phone removes only itself
 //   · Job Hound unreachable, or the phone not paired: what api.js reports and
 //     what the sync chip says, and the recovery
@@ -50,7 +50,7 @@ test("AI providers & models: the list is read, a choice is saved or refused, a p
   assert.equal(await m.saveSlot("primary", { provider: "alpha", model: "alpha-small", effort: "low" }), true);
   assert.deepEqual(lastRequest(A.win, "PUT", "/api/models").body, { primary: { provider: "alpha", model: "alpha-small", effort: "low" } });
   assert.deepEqual(m.state.models.primary, { provider: "alpha", model: "alpha-small", effort: "low" });
-  assert.deepEqual(m.state.slotMsg.primary, { text: "✓ Saved", kind: "good" });
+  assert.deepEqual(m.state.slotMsg.primary, { text: "Saved", kind: "good" });
   assert.deepEqual((await s.get("/api/models")).json.models.primary, { provider: "alpha", model: "alpha-small", effort: "low" });
   await until(() => heard.some(d => d?.changed === "models"), "the other window to hear the change");
   await until(() => /AI model for every step: alpha · alpha-small \(low\)/.test(statusB.innerHTML), "the other window's status line to show it");
@@ -134,7 +134,7 @@ test("a scheduled search with no AI model: Run now says it skipped, the status l
   assert.equal(after.schedule.started, true);
 });
 
-test("Phone access: on and off, a pairing code, a phone refused until it pairs, then loading data; a phone removes only itself", async t => {
+test("Phones and other computers: on and off, a pairing code, a phone refused until it pairs, then loading data; a phone removes only itself", async t => {
   const s = await startServer();
   t.after(() => s.cleanup().finally(closeWindows));
   const C = await appWindow("phC");               // the browser on the computer
@@ -169,7 +169,7 @@ test("Phone access: on and off, a pairing code, a phone refused until it pairs, 
   const code = m.state.pair.code;
   assert.match(code, /^\d{6}$/);
   assert.ok(phoneC.phoneBodyHTML(m.state).includes(phoneC.formatCode(code)), "the code is shown");
-  assert.match(m.state.pair.message, /Phone access is off/, "and why there is no address to open");
+  assert.match(m.state.pair.message, /this is switched off/, "and why there is no address to open");
 
   // ---- the phone, before pairing ----
   const P = openWindow("phP", { as: phone() });
@@ -181,7 +181,7 @@ test("Phone access: on and off, a pairing code, a phone refused until it pairs, 
   t.after(() => syncP.stopSync());
   await syncP.initSync();
   await until(() => chipP.dataset.kind === "unpaired", "the phone's chip to say it isn't paired");
-  assert.equal(chipP.textContent, "This phone isn't paired — tap to pair");
+  assert.equal(chipP.textContent, "This device isn't paired — tap to pair");
   await assert.rejects(apiP.api("/api/jobs"), e => e.status === 401 && e.needsPairing === true);
   assert.equal(apiP.connectionState(), "unpaired");
   assert.equal(await apiP.serverHealth(true), null);
@@ -225,7 +225,7 @@ test("Phone access: on and off, a pairing code, a phone refused until it pairs, 
   assert.deepEqual(pm.state.devices.map(d => d.name).sort(), ["Second phone", "Test phone"]);
   assert.equal(await pm.removeDevice(second.json.device.id), false);
   assert.equal(lastRequest(P, "DELETE", `/api/devices/${encodeURIComponent(second.json.device.id)}`).status, 403);
-  assert.match(pm.state.deviceMsg.text, /A phone can only remove itself/);
+  assert.match(pm.state.deviceMsg.text, /A paired device can only remove itself/);
   await assert.rejects(apiP.api("/api/remote", { method: "PUT", body: { enabled: true } }), e => e.status === 403, "phone access is the computer's to change");
   assert.equal(await pm.removeDevice(phoneId), true);
   assert.equal(pm.state.unpairedSelf, true);
@@ -271,7 +271,7 @@ test("Job Hound out of reach: api.js says so, the chip follows, an edit waits, a
   // full pull that follows saves what waited.
   W.identity.port = null;
   await until(() => chip.dataset.kind === "synced", "the chip to recover");
-  assert.equal(chip.textContent, "✓ Saved");
+  assert.equal(chip.textContent, "Saved");
   assert.ok((await s.get("/api/jobs")).json.rows.some(r => r.id === job.id), "the waiting edit was saved");
   assert.deepEqual(st.getDirty().jobs, {});
   await api.api("/api/health");
@@ -398,6 +398,6 @@ test("a window whose pass stopped working while its feed stayed up: let in again
   await s.letIn(W.win);
   appTimers.run({ file: "sync.js", window: "stayW" });
   await until(() => W.chip.dataset.kind === "synced", "the chip to recover at the next check");
-  assert.equal(W.chip.textContent, "✓ Saved");
+  assert.equal(W.chip.textContent, "Saved");
   assert.equal(W.win.feeds.length, feedsBefore, "still the same feed");
 });

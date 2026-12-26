@@ -107,7 +107,7 @@ describe("claimPairing: the happy path", () => {
     assert.equal(h.auth.claimPairing(`${b.slice(0, 3)}-${b.slice(3)}`, "b", phoneReq()).ok, true);
   });
 
-  test("the name is tidied, cut to 60 characters, and defaults to Phone", t => {
+  test("the name is tidied, cut to 60 characters, and defaults to Device", t => {
     const h = setup();
     t.after(h.close);
     const nameFor = name => {
@@ -121,7 +121,7 @@ describe("claimPairing: the happy path", () => {
     assert.equal(Array.from(nameFor("😀".repeat(80))).length, 60, "counted in whole characters, none cut in half");
     assert.equal(nameFor("tab\tand\u0000nul\u007f"), "tab and nul");
     for (const empty of ["", "   ", "\n\t", undefined, null, 42, {}, ["Pixel"], true]) {
-      assert.equal(nameFor(empty), "Phone", JSON.stringify(empty));
+      assert.equal(nameFor(empty), "Device", JSON.stringify(empty));
     }
     assert.equal(nameFor("<b>Bob's</b>"), "<b>Bob's</b>", "stored as given; whoever shows it must escape it");
   });

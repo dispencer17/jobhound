@@ -171,7 +171,7 @@ const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2
 function cleanName(name) {
   const text = typeof name === "string" ? name.replace(INVISIBLE, " ").replace(/\s+/g, " ").trim() : "";
   // Cut by whole characters so an emoji at the limit is not split in half.
-  return Array.from(text).slice(0, NAME_MAX).join("").trim() || "Phone";
+  return Array.from(text).slice(0, NAME_MAX).join("").trim() || "Device";
 }
 
 const publicDevice = d => ({ id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at ?? null });

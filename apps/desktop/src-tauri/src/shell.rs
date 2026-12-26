@@ -1,20 +1,25 @@
 //! The shell's state, shared by the supervisor thread, the windows, the tray
 //! and the commands, and the folders it uses.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use tauri::{AppHandle, Manager, Runtime, Url};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::connect::{Address, Code, Refused, Trouble};
 use crate::localkey::{self, LocalKey};
 use crate::logfile::RollingLog;
 use crate::nav::{self, Limit};
+use crate::port;
 use crate::runfile::{self, NotMade, RunFile};
 use crate::server::{ServerProcess, Tail};
-use crate::settings::Settings;
+use crate::settings::{Local, Mode, Settings};
+use crate::switch::Press;
 
 /// Where things are. Each folder can be moved by a variable (see main.rs) so
 /// tests never touch the real settings, logs, web view profile or Downloads.
@@ -90,16 +95,62 @@ pub enum Phase {
     Running { port: u16, owned: bool },
     Restarting,
     Problem(Problem),
+    /// desktop.json names another computer: no server here (remote.rs).
+    Remote(Remote),
+}
+
+/// How it stands with the other computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remote {
+    /// Not known yet: being asked, or not asked because no window is wanted.
+    Looking,
+    /// It cannot be opened; asked again every few seconds.
+    Away(Trouble),
+    /// The main window is on it.
+    Open,
+    /// `connect` holds no address that can be used: the connect page.
+    NoAddress,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
     pub message: String,
     pub lines: Vec<String>,
+    /// It is not known whose Job Hound this program opens (desktop.json
+    /// cannot be read): the page offers this computer's own list.
+    pub own: bool,
 }
 
 pub enum Msg {
+    /// "Try again" on the problem page or the unreachable page.
     Retry,
+    /// The user asked for the window while it shows another computer.
+    Show,
+    /// The user chose which Job Hound this program opens (switch.rs).
+    Switch(Switch),
+}
+
+pub struct Switch {
+    pub to: To,
+    /// Ok once it is done, or a sentence for the user when nothing changed.
+    pub reply: Sender<Result<(), String>>,
+}
+
+pub enum To {
+    /// Another computer that has just answered, and the code for its
+    /// pairing page. Made only when `press` was not stopped meanwhile.
+    Computer { address: Address, code: Option<Code>, press: Arc<Press> },
+    /// This computer's own server and list.
+    ThisOne,
+}
+
+/// The page from another computer in the main window: whether it came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    Loading(Instant),
+    Loaded,
+    /// The web view shows an error page of its own instead.
+    Failed,
 }
 
 pub struct Shell {
@@ -122,6 +173,23 @@ pub struct Shell {
     /// changes made off the main thread wait for it).
     pub ui: Mutex<()>,
     pub shell_windows: AtomicU32,
+    /// The main window made last for another computer's page (numbered by
+    /// `remote_windows`), and how its page is doing; None when the main
+    /// window is this computer's own.
+    pub remote_main: Mutex<Option<(u32, Load)>>,
+    pub remote_windows: AtomicU32,
+    /// How many times the other computer has been asked, for the page that
+    /// says it cannot be reached.
+    pub looks: AtomicU64,
+    /// Which page each shell window was made with, by its label.
+    pub shell_pages: Mutex<HashMap<String, &'static str>>,
+    /// Whether the user is just changing which Job Hound is opened.
+    pub switching: AtomicBool,
+    /// The last press of Connect, so that Cancel can stop it.
+    pub press: Mutex<Option<Arc<Press>>>,
+    /// The server this shell started last ended at once because another one
+    /// already runs on this app's data folder (runfile::EXIT_ALREADY_RUNNING).
+    pub another_runs: AtomicBool,
     /// The server address the main window may show. Set before the window
     /// is sent to a server, so a server started again on another port is
     /// followed rather than taken for another site.
@@ -170,21 +238,92 @@ impl Shell {
         self.server_log.path()
     }
 
+    /// Which computer's Job Hound this program opens: None for this one's
+    /// own, else the address desktop.json has (or why it is none).
+    pub fn other_computer(&self) -> Option<Result<Address, Refused>> {
+        let s = self.settings.lock().ok()?;
+        s.connect().map(Address::from_setting)
+    }
+
+    pub fn connected(&self) -> bool {
+        self.settings.lock().map(|s| s.connect().is_some()).unwrap_or(true)
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.settings.lock().map(|s| s.mode()).unwrap_or(Mode::Other)
+    }
+
+    /// Given only when this computer uses its own server: see settings::Local.
+    pub fn local(&self) -> Option<Local> {
+        self.settings.lock().ok()?.local()
+    }
+
+    /// Read desktop.json again.
+    pub fn read_settings_again(&self) {
+        let fresh = Settings::load(&self.settings_path);
+        if let Ok(mut s) = self.settings.lock() {
+            *s = fresh;
+        }
+    }
+
+    /// Set (or, with None, remove) `connect`, on disk first of all: Err when
+    /// it could not be saved, and then nothing has changed.
+    pub fn save_connect(&self, connect: Option<serde_json::Value>) -> Result<(), String> {
+        let Ok(mut s) = self.settings.lock() else { return Err("the settings are not readable".into()) };
+        *s = s.choosing(&self.settings_path, connect).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The port this computer's own server has, or would have.
+    pub fn own_port(&self) -> u16 {
+        match self.phase() {
+            Phase::Running { port, .. } => port,
+            _ => port::preferred(port::env_port(std::env::var("JOB_HOUND_PORT").ok().as_deref()), self.settings.lock().ok().and_then(|s| s.port)),
+        }
+    }
+
+    pub fn remote_main(&self) -> Option<(u32, Load)> {
+        self.remote_main.lock().ok().and_then(|m| *m)
+    }
+
+    pub fn set_remote_main(&self, main: Option<(u32, Load)>) {
+        if let Ok(mut m) = self.remote_main.lock() {
+            *m = main;
+        }
+    }
+
+    /// The page in remote window `n` came, or did not. A word from an older
+    /// window counts for nothing.
+    pub fn note_load(&self, n: u32, load: Load) {
+        if let Ok(mut m) = self.remote_main.lock() {
+            if m.is_some_and(|(now, _)| now == n) {
+                *m = Some((n, load));
+            }
+        }
+    }
+
     /// The last lines the server printed (for the problem page).
     pub fn tail_lines(&self) -> Vec<String> {
         self.tail.lock().map(|t| t.iter().cloned().collect()).unwrap_or_default()
     }
 
+    /// This app's data folder; None when it is not known, and while this
+    /// program opens another computer's Job Hound: nothing reads it then.
+    pub fn data(&self) -> Option<&Path> {
+        self.local()?;
+        self.dirs.data.as_deref()
+    }
+
     /// This app's data folder's run.json, read now.
     pub fn run_file(&self) -> Option<RunFile> {
-        self.dirs.data.as_deref().and_then(RunFile::read)
+        self.data().and_then(RunFile::read)
     }
 
     /// A one-time address that lets a window or a browser in to this app's
     /// own server on `port` and opens `to` there, made now from run.json as
     /// it is now. Never logged.
     pub fn open_address(&self, port: u16, to: Option<&str>) -> Result<Url, NotMade> {
-        if self.dirs.data.is_none() {
+        if self.data().is_none() {
             return Err(NotMade::NoDataFolder);
         }
         let now_ms = runfile::now().and_then(|d| u64::try_from(d.as_millis()).ok());
@@ -196,7 +335,7 @@ impl Shell {
     /// made now from local-key.json and run.json as they are now. Never
     /// logged.
     pub fn local_header(&self, port: u16) -> Result<String, NotMade> {
-        let data = self.dirs.data.as_deref().ok_or(NotMade::NoDataFolder)?;
+        let data = self.data().ok_or(NotMade::NoDataFolder)?;
         localkey::header_for(LocalKey::read(data).as_ref(), RunFile::read(data).as_ref(), port, runfile::now().map(|d| d.as_secs()))
     }
 

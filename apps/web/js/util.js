@@ -77,8 +77,62 @@ export function inTurn(name, fn) {
   return run;
 }
 
+export const COPY_UNAVAILABLE = "This browser won't let Job Hound copy for you here. The text is selected: copy it yourself (press and hold it on a phone, or Ctrl+C).";
+
+/**
+ * Copy text to the clipboard. Resolves true when it was copied.
+ * navigator.clipboard exists only on a secure page (https, or localhost on
+ * the computer itself); a phone on a plain http address doesn't have it. Then
+ * the field is selected and the browser's older copy command is tried, and
+ * if that fails too the text stays selected so the user can copy it.
+ */
+export async function copyText(text, { field = null, clipboard = globalThis.navigator?.clipboard, doc = globalThis.document } = {}) {
+  if (clipboard && typeof clipboard.writeText === "function") {
+    try { await clipboard.writeText(text); return true; } catch { /* not allowed here: fall back */ }
+  }
+  if (field && typeof field.select === "function") {
+    try {
+      if (typeof field.focus === "function") field.focus();
+      field.select();
+      if (typeof field.setSelectionRange === "function") field.setSelectionRange(0, String(field.value ?? "").length);
+      if (doc && typeof doc.execCommand === "function" && doc.execCommand("copy")) return true;
+    } catch { /* no copy command in this browser */ }
+  }
+  return false;
+}
+
 // Tiny app-wide event bus (state changes, sync events).
 export const bus = new EventTarget();
 export function emit(type, detail) { bus.dispatchEvent(new CustomEvent(type, { detail })); }
 export function on(type, fn) { bus.addEventListener(type, fn); }
 export function off(type, fn) { bus.removeEventListener(type, fn); }
+
+/** Remember a row, so focus can go back to it (or its neighbour) after a redraw. */
+export function rowFocus(el) {
+  const row = el?.closest?.("[data-id]");
+  if (!row) return () => {};
+  const near = [row, row.nextElementSibling, row.previousElementSibling].filter(r => r?.dataset?.id)
+    .map(r => `.${r.classList[0]}[data-id="${CSS.escape(r.dataset.id)}"]`);
+  return () => {
+    if (document.activeElement && document.activeElement !== document.body) return; // focus is already somewhere useful
+    for (const s of near) {
+      const t = document.querySelector(s)?.querySelector(".rolebtn, button, a");
+      if (t) { t.focus({ preventScroll: true }); return; }
+    }
+  };
+}
+
+/** Fade a row out, close the gap, then run `done` (at once if motion is reduced). */
+export function leave(el, done) {
+  const refocus = rowFocus(el);
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) { done(); refocus(); return; }
+  el.style.height = el.offsetHeight + "px";
+  void el.offsetHeight; // commit the start height
+  el.classList.add("leaving");
+  setTimeout(() => { done(); refocus(); }, 310);
+}
+
+/** The words on a header button and on its copy in the phone's More menu, with a count when there is one. */
+export function setMark(id, words, n, cls = "") {
+  for (const b of document.querySelectorAll(`#${id}, [data-for="${id}"]`)) b.innerHTML = `${words}${n ? ` <span class="pbadge${cls}">${n}</span>` : ""}`;
+}

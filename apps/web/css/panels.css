@@ -1,6 +1,6 @@
 /* The two Agent panel sections added for the local app: "AI providers &
-   models" (js/providers.js, ids and classes pv-) and "Phone access"
-   (js/phone.js, ph-), then setup: the walk-through (js/onboarding.js, wt-),
+   models" (js/providers.js, ids and classes pv-) and "Phones and other
+   computers" (js/phone.js, ph-), then setup: the walk-through (js/onboarding.js, wt-),
    the factor editor and the Setup panel (js/setup.js, fe- and su-) and the
    "Finish setup" bar. They reuse the panel's own classes from app.css
    (.agsection, .agsched, .agtoggle, .switch, .filerow, .agnote, .agwarn,
@@ -8,155 +8,163 @@
 
 /* agent.js puts each section in a wrapper <div>, which makes it a :first-child,
    and app.css's `.agsection:first-child` would then drop the line above it. */
-.agsection.pvsection,.agsection.phsection{border-top:1px solid var(--border);padding-top:14px}
+.agsection.pvsection,.agsection.phsection{border-top:1px solid var(--line);padding-top:14px}
 
 /* short lines of text; <div>/<span>, not <p>, so `.modal p` doesn't restyle them */
-.pvlead{font-size:12.5px;color:var(--muted);line-height:1.5;margin:0 0 8px}
-.pvh{font-size:12px;font-weight:600;color:var(--text);margin:12px 0 2px}
-.pvnote{display:block;font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45}
+.pvlead{font-size:var(--fs-s);color:var(--text-2);line-height:1.5;margin:0 0 8px}
+.pvh{font-size:var(--fs-s);font-weight:600;color:var(--text);margin:12px 0 2px}
+.pvnote{display:block;font-size:var(--fs-s);color:var(--text-2);margin-top:4px;line-height:1.45}
 .pvnote b{color:var(--text)}
-.pvgone{font-size:12px;color:var(--accent3);margin-top:4px;line-height:1.45}
-.pvmsg{display:block;font-size:12px;color:var(--muted2);margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
+.pvgone{font-size:var(--fs-s);color:var(--warn);margin-top:4px;line-height:1.45}
+.pvmsg{display:block;font-size:var(--fs-s);color:var(--text-2);margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
 .pvmsg:empty{display:none}
 .agrow .pvmsg{display:inline;margin-top:0}
-.pvmsg.good{color:var(--good)}
-.pvmsg.bad{color:var(--poor)}
-.pvmsg.warn{color:var(--accent3)}
+.pvload{overflow-wrap:anywhere}
+.pvmsg.good{color:var(--text)}
+.pvmsg.bad{color:var(--danger)}
+.pvmsg.warn{color:var(--warn)}
 
 /* one row per AI program */
-.pvlist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-.pvrow{background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-width:0}
+.pvlist{margin-top:8px}
+.pvrow{border-top:1px solid var(--line);padding:10px 0;min-width:0}
 .pvtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pvname{flex:1 1 160px;min-width:0;font-weight:600;font-size:13px;color:var(--text);overflow-wrap:anywhere}
-.pvstatus{font-size:12px;font-weight:600;color:var(--muted)}
-.pvstatus.good{color:var(--good)}
-.pvstatus.warn{color:var(--accent3)}
-.pvstatus.bad{color:var(--poor)}
-.pvdetail{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
-.pvdetail code,.phpair code,.phaddr code{background:var(--bg2);border:1px solid var(--border);border-radius:4px;padding:0 5px;
-  font-size:11.5px;word-break:break-all}
+.pvname{flex:1 1 160px;min-width:0;font-weight:600;font-size:var(--fs-s);color:var(--text);overflow-wrap:anywhere}
+.pvstatus{font-size:var(--fs-s);font-weight:600;color:var(--text-2)}
+.pvstatus.good{color:var(--text-2)}
+.pvstatus.warn{color:var(--warn)}
+.pvstatus.bad{color:var(--danger)}
+.pvdetail{font-size:var(--fs-s);color:var(--text-2);margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
+.pvdetail code,.phpair code,.phaddr code{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:0 5px;
+  word-break:break-all}
 .pvmore{margin-top:6px}
-.pvmore>summary{cursor:pointer;font-size:12px;color:var(--muted)}
+.pvmore>summary{cursor:pointer;font-size:var(--fs-s);color:var(--text-2)}
 .pvpath{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:6px}
-.pvpath label{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
+.pvpath label{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-s);color:var(--text-2)}
+/* its Install, Update, Sign in, Cancel button: aria-disabled while the press is on its way, so it keeps the focus */
+.pvtop .btn{flex:0 0 auto}
+.pvtop .btn[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.pvlog{margin:4px 0 0;padding:6px 8px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);
+  font-size:var(--fs-s);line-height:1.45;color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow-y:auto}
 
 /* the model choices: they wrap instead of making a phone scroll sideways */
 .pvsel{margin:4px 0 2px}
 .pvsel label{flex:0 1 220px;min-width:0}
 .pvsel select{width:100%;max-width:100%;min-width:0}
 .pvsteps{margin-top:12px}
-.pvstep{border-top:1px dashed var(--border);padding:8px 0 2px}
+.pvstep{border-top:1px solid var(--line);padding:8px 0 2px}
 .pvlead+.pvstep{border-top:none}
-.pvstepname{font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:2px}
+.pvstepname{font-size:var(--fs-s);font-weight:600;color:var(--text);margin-bottom:2px}
 
-/* phone access */
-.phstate{font-size:13px;font-weight:600;color:var(--text)}
-.phbinds{border:1px solid var(--border);border-radius:10px;padding:4px 12px 6px;margin:10px 0;min-width:0}
-.phbinds legend{font-size:11.5px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
+/* phones and other computers */
+.phstate{font-size:var(--fs-s);font-weight:600;color:var(--text)}
+.phbinds{border:0;padding:0;margin:10px 0;min-width:0}
+.phbinds legend{font-size:var(--fs-s);color:var(--text);font-weight:600;padding:0}
 .phbind span{min-width:0}
-.phbindhint{display:block;font-size:11.5px;color:var(--muted2);margin-top:2px;line-height:1.45;font-weight:400}
-.phbindhint.warn{color:var(--accent3)}
+.phbindhint{display:block;font-size:var(--fs-s);color:var(--text-2);margin-top:2px;line-height:1.45;font-weight:400}
+.phbindhint.warn{color:var(--warn)}
 .phmessage{margin:8px 0}
 .phaddrs{margin:8px 0}
-.phaddr{margin:2px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.8}
-.phpair{background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:12px;margin:10px 0;min-width:0}
+.phaddr{margin:2px 0 0;padding-left:18px;font-size:var(--fs-s);color:var(--text-2);line-height:1.8}
+.phpair{background:var(--raised);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px;margin:10px 0;min-width:0}
 .phpairgrid{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:8px 0}
 /* A QR code needs dark on light to scan, whatever the page's colours. */
-.phqr{display:block;width:176px;height:176px;max-width:100%;background:#fff;padding:6px;border-radius:8px}
-.phcode{font:700 30px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--text);
+.phqr{display:block;width:176px;height:176px;max-width:100%;background:#fff;padding:6px;border-radius:var(--r)}
+.phcode{font:600 28px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.12em;color:var(--text);
   font-variant-numeric:tabular-nums}
+/* what to type on another computer: the address and the code, each with its copy button */
+.phother{border-top:1px solid var(--line);margin-top:10px}
+.phcopy{display:flex;align-items:center;gap:8px;margin-top:6px}
+.phcopy label{flex:0 0 58px;font-size:var(--fs-s);color:var(--text-2)}
+.phcopy input.edit{flex:0 1 230px;min-width:0;width:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.phcopy .btn{flex:0 0 auto}
 .phdevices{margin-top:12px}
 .filerow.phdev{flex-wrap:wrap}
-.phdev .pill{margin-left:4px;color:var(--accent);border-color:var(--border2)}
-.phconfirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-basis:100%;font-size:12.5px;color:var(--text);line-height:1.45}
+.phdev .pill{margin-left:6px;color:var(--accent)}
+.phconfirm{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-basis:100%;font-size:var(--fs-s);color:var(--text);line-height:1.45}
 
 /* A program that isn't on the computer: its switch shows off and can't be moved. */
 .switch input:disabled+.track{opacity:.45;cursor:not-allowed}
-.switch input:focus-visible+.track{outline:2px solid var(--accent);outline-offset:2px}
 
 /* the citizenship question, in the profile form and the walk-through */
-.pfask{border:1px solid var(--border);border-radius:10px;padding:6px 12px 8px;margin:8px 0;min-width:0}
-.pfask legend{font-size:13px;color:var(--text);padding:0 6px;line-height:1.45}
+.pfask{border:0;padding:0;margin:8px 0;min-width:0}
+.pfask legend{font-size:var(--fs-s);color:var(--text);padding:0;line-height:1.45}
 .pfradios{display:flex;flex-wrap:wrap;gap:4px 18px}
 
 /* ---------- setup: the "Finish setup" bar (onboarding.js) ---------- */
 .setupbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:9px 14px;
-  border:1px solid #5a4326;background:rgba(246,173,85,.08);border-radius:10px;font-size:13px;color:var(--text)}
+  border:1px solid var(--line-strong);background:var(--surface);border-radius:var(--r-lg);font-size:var(--fs-s);color:var(--text)}
 .setupbar[hidden]{display:none}
 
 /* ---------- setup: the walk-through (onboarding.js, ids wt-) ---------- */
 .wt{position:relative}
-.wtclose{position:absolute;top:-6px;right:-6px;background:none;border:none;color:var(--muted);font-size:18px;line-height:1;
-  padding:6px 8px;border-radius:6px;cursor:pointer}
-.wtclose:hover{color:var(--text);background:var(--bg3)}
-.modal p.wtprog{font-size:11.5px;color:var(--muted2);margin:0 0 4px;text-transform:uppercase;letter-spacing:.05em}
+.wtclose{position:absolute;top:-6px;right:-6px;background:none;border:none;color:var(--text-2);font-size:var(--fs-l);line-height:1;
+  padding:6px 8px;border-radius:var(--r);cursor:pointer}
+.wtclose:hover{color:var(--text);background:var(--raised)}
+.modal p.wtprog{font-size:var(--fs-s);color:var(--text-2);margin:0 0 4px}
 .wtsteps{display:flex;flex-wrap:wrap;gap:4px;list-style:none;margin:0 0 12px;padding:0}
-.wtsteps li{font-size:11px;color:var(--muted2);padding:2px 8px;border-radius:999px;border:1px solid var(--border)}
-.wtsteps li.past{color:var(--muted);border-color:var(--border2)}
-.wtsteps li.now{color:var(--bg);background:var(--accent);border-color:var(--accent);font-weight:600}
+.wtsteps li{font-size:var(--fs-s);color:var(--text-2);padding:2px 0;margin-right:12px}
+.wtsteps li.now{color:var(--accent);font-weight:600}
 .wt h2:focus{outline:none}
 .wt h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .wtbody{max-height:min(60vh,560px);overflow:auto;padding-right:4px}
-.wtlabel{display:block;font-size:13px;color:var(--text);margin:12px 0 4px}
+.wtlabel{display:block;font-size:var(--fs-s);color:var(--text);margin:12px 0 4px}
 .wtlabel:first-child{margin-top:0}
-.wtfile{border:1px dashed var(--border2);border-radius:10px;padding:10px 12px;margin-top:12px}
+.wtfile{border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:10px 12px;margin-top:12px}
 .modal .wtfile p{margin:0}
-.wtweigh{border:1px solid var(--border);border-radius:10px;padding:6px 12px 8px;margin:12px 0 4px;min-width:0}
-.wtweigh legend,.feradios legend{font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
-.wtsum{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0 0 12px;font-size:13px}
-.wtsum dt{color:var(--muted)}
+.modal p.wtconnect{margin:12px 0 0}
+.wtweigh{border:0;padding:0;margin:12px 0 4px;min-width:0}
+.wtweigh legend,.feradios legend{font-size:var(--fs-s);color:var(--text);font-weight:600;padding:0}
+.wtsum{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0 0 12px;font-size:var(--fs-s)}
+.wtsum dt{color:var(--text-2)}
 .wtsum dd{margin:0;color:var(--text);overflow-wrap:anywhere}
-.modal p.wterr,.modal p.suerr,.modal p.feerr{color:var(--poor);font-size:13px;margin:8px 0 0}
+.modal p.wterr,.modal p.suerr,.modal p.feerr{color:var(--danger);font-size:var(--fs-s);margin:8px 0 0}
 .modal p.wterr:empty,.modal p.suerr:empty,.modal p.feerr:empty{display:none}
 .wtactions{align-items:center}
 
 /* ---------- setup: the factor editor (setup.js, ids fe-) ---------- */
-.fegroup{border:1px solid var(--border);border-radius:10px;padding:4px 12px 8px;margin:10px 0;min-width:0}
-.fegroup legend{font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em;padding:0 6px}
-.ferow{display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-top:1px dashed var(--border)}
+.fegroup{border:0;padding:0;margin:10px 0;min-width:0}
+.fegroup legend{font-size:var(--fs-s);color:var(--text);font-weight:600;padding:0}
+.ferow{display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
 .ferow:first-of-type{border-top:none}
 .ferow>input[type=checkbox]{accent-color:var(--accent);margin-top:3px;flex:0 0 auto;width:16px;height:16px}
-.fetext{flex:1 1 auto;min-width:0;font-size:13px;color:var(--text);cursor:pointer}
+.fetext{flex:1 1 auto;min-width:0;font-size:var(--fs-s);color:var(--text);cursor:pointer}
 .ferow.fixed .fetext,.ferow.own .fetext{cursor:default}
-.femean{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:1px}
-.fealways{flex:0 0 auto;font-size:10.5px;color:var(--good);border:1px solid #2b4a33;background:#14251a;border-radius:999px;padding:1px 7px;margin-top:2px}
-.ferow.own code{font-size:11px}
+.femean{display:block;font-size:var(--fs-s);color:var(--text-2);line-height:1.45;margin-top:1px}
+.fealways{flex:0 0 auto;font-size:var(--fs-s);color:var(--text-2);margin-top:2px}
+.ferow.own code{font-size:var(--fs-s)}
 .feconfirm{flex-wrap:wrap;align-items:center}
 .modal .feconfirm p{flex-basis:100%;margin:0 0 4px;color:var(--text)}
-.fehousing{padding:8px 0 4px 26px;border-top:1px dashed var(--border);font-size:12.5px;color:var(--muted)}
+.fehousing{padding:8px 0 4px 26px;border-top:1px solid var(--line);font-size:var(--fs-s);color:var(--text-2)}
 .fehousing select.edit{width:auto;display:inline-block;margin:0 0 6px 6px}
 .feradios{border:none;padding:0;margin:6px 0;min-width:0}
 .feradios legend{padding:0}
 .feadd{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.feform{background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin-top:10px}
-.feform h4{margin:0 0 4px;font-size:13.5px;color:var(--text)}
-.feform label[for^="fe-"]:not(.check){display:block;font-size:12px;color:var(--muted);margin:10px 0 3px}
-.feform .edit{background:var(--bg2)}
+.feform{background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:10px 12px;margin-top:10px}
+.feform h4{margin:0 0 4px;font-size:var(--fs-m);color:var(--text)}
+.feform label[for^="fe-"]:not(.check){display:block;font-size:var(--fs-s);color:var(--text-2);margin:10px 0 3px}
+.feform .edit{background:var(--bg)}
 .feactions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 
 /* ---------- setup: the Setup panel (setup.js, ids su-) ---------- */
-.susection{border-top:1px solid var(--border);padding:12px 0}
-.susection h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);margin:0 0 6px}
+.susection{border-top:1px solid var(--line);padding:12px 0}
+.susection h3{font-size:var(--fs-s);color:var(--text);margin:0 0 6px}
 #su-status p{margin:0 0 6px;color:var(--text)}
-.sunotice{background:rgba(246,173,85,.08);border:1px solid #5a4326;border-radius:10px;padding:10px 12px;margin:10px 0}
+.sunotice{background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:10px 12px;margin:10px 0}
 .modal .sunotice p{margin:0 0 6px;color:var(--text)}
 .surow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:3px 0}
-.supacks{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
-.supack{display:flex;align-items:flex-start;gap:10px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.supacks{margin:0;padding:0;list-style:none}
+.supack{display:flex;align-items:flex-start;gap:10px;border-top:1px solid var(--line);padding:8px 0}
 .supack input{accent-color:var(--accent);margin-top:3px;flex:0 0 auto;width:16px;height:16px}
-.supack label{flex:1 1 auto;min-width:0;font-size:13px;color:var(--text);cursor:pointer}
-.supackwho{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
-.suown{margin:4px 0;padding-left:18px;font-size:13px;color:var(--text)}
+.supack label{flex:1 1 auto;min-width:0;font-size:var(--fs-s);color:var(--text);cursor:pointer}
+.supackwho{display:block;font-size:var(--fs-s);color:var(--text-2);line-height:1.45;margin-top:2px}
+.suown{margin:4px 0;padding-left:18px;font-size:var(--fs-s);color:var(--text)}
 
 @media(max-width:680px){
   .pvsel label{flex-basis:100%}
-  .phcode{font-size:26px}
+  .phcode{font-size:24px}
   .wtbody{max-height:none}
   .wtsum{grid-template-columns:1fr}
   .wtsum dd{margin-bottom:4px}
   .fehousing{padding-left:0}
 }
 
-@media(prefers-reduced-motion:reduce){
-  .switch .track,.switch .track::before{transition:none}
-}

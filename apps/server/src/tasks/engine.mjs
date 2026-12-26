@@ -27,7 +27,7 @@ import { randomBytes } from "node:crypto";
 
 // How many tasks of each kind may run at once. apply is 1 because there is
 // one browser; search is 1 because two runs would add the same roles twice.
-export const LIMITS = Object.freeze({ apply: 1, tailor: 2, cleanup: 1, addrole: 3, search: 1 });
+export const LIMITS = Object.freeze({ apply: 1, tailor: 2, cleanup: 1, addrole: 3, search: 1, people: 2, signals: 2 });
 
 const KEEP = 60;            // tasks kept (in memory, in the table and on disk)
 const SAVE_MS = 250;        // a changed task is written at most this long after the change
@@ -127,9 +127,9 @@ function reasonOf(err) {
 // never the uploaded document bytes, never the user's own details. Every
 // viewer of a task sees these, paired phones included, so the apply
 // preferences (they name the user's files), the cover letter's text and the
-// recent searches the user typed stay out too: the app never reads them back.
+// recent searches and posts the user typed or pasted stay out too: the app never reads them back.
 function publicOptions(o) {
-  const { docs, profile, applicant, skillFacts, roles, prefs, coverLetterText, searches, ...rest } = isObject(o) ? o : {};
+  const { docs, profile, applicant, skillFacts, roles, prefs, coverLetterText, searches, pasted, ...rest } = isObject(o) ? o : {};
   return rest;
 }
 

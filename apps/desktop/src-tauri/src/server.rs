@@ -13,7 +13,12 @@
 //! goes, line by line, to server.log and to a short in-memory tail the
 //! problem page shows. No console window. On Windows it is put in a Job
 //! Object that ends it, and everything it started, when the shell ends in
-//! any way, including being killed.
+//! any way, including being killed; end_leftovers() is what lets the user's
+//! browser stay once the server has ended (job.rs).
+//!
+//! Starting it takes a settings::Local, which exists only while desktop.json
+//! has no `connect`: a computer that opens another one's Job Hound never
+//! starts a server (and so no scheduler) of its own.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -23,7 +28,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use crate::job;
 use crate::logfile::RollingLog;
+use crate::runfile::EXIT_ALREADY_RUNNING;
+use crate::settings::Local;
 
 /// How long a clean stop may take before the server is ended.
 pub const STOP_GRACE: Duration = Duration::from_secs(8);
@@ -95,7 +104,7 @@ pub fn command(dir: &Path, port: u16) -> Command {
 }
 
 impl ServerProcess {
-    pub fn start(dir: &Path, port: u16, log: Arc<RollingLog>, tail: Tail) -> Result<ServerProcess, String> {
+    pub fn start(_: &Local, dir: &Path, port: u16, log: Arc<RollingLog>, tail: Tail) -> Result<ServerProcess, String> {
         check_folder(dir)?;
         let node = node_path(dir);
         let mut cmd = command(dir, port);
@@ -109,7 +118,7 @@ impl ServerProcess {
         let mut child = cmd.spawn().map_err(|e| format!("Job Hound could not start its server ({}): {e}.", node.display()))?;
         let pid = child.id();
         #[cfg(windows)]
-        if let Err(e) = job::adopt(&child) {
+        if let Err(e) = job::adopt(&child, dir) {
             log.line(&format!("[shell] the server could not be tied to the shell (job object): {e}"));
         }
         log.line(&format!("[shell] ---- server started: pid {pid}, port {port} ----"));
@@ -125,7 +134,7 @@ impl ServerProcess {
 
     /// The exit status once it has ended by itself.
     pub fn exited(&mut self) -> Option<ExitStatus> {
-        self.child.try_wait().ok().flatten()
+        self.child.try_wait().ok().flatten().inspect(note)
     }
 
     /// Close its stdin (it shuts itself down cleanly), wait up to `grace`,
@@ -136,12 +145,12 @@ impl ServerProcess {
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => {
+                    note(&status);
                     return format!("the server stopped by itself in {} ms ({})", t.elapsed().as_millis(), describe(status));
                 }
                 Ok(None) if t.elapsed() < grace => thread::sleep(Duration::from_millis(25)),
                 _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
+                    self.kill();
                     return format!("the server did not stop within {} s and was ended", grace.as_secs());
                 }
             }
@@ -150,25 +159,40 @@ impl ServerProcess {
 
     /// End it now (it did not answer in time).
     pub fn kill(mut self) {
+        ended_badly();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-/// Before an update's installer replaces the server's files: end whatever
-/// the server started that outlived it (a helper still running), and wait
-/// until nothing of it runs. → Ok(a sentence for the log) when nothing of it
-/// runs any more, Err(why) when something still does. The shell's own
-/// process is not in the job, so it is not touched.
-pub fn end_leftovers(wait: Duration) -> Result<String, String> {
+/// How the server ended: cleanly with 0, or at once because another one runs
+/// already. Anything else may have left what it started behind.
+fn note(status: &ExitStatus) {
+    if !matches!(status.code(), Some(0 | EXIT_ALREADY_RUNNING)) {
+        ended_badly();
+    }
+}
+
+fn ended_badly() {
+    #[cfg(windows)]
+    job::ended_badly();
+}
+
+/// Once the server has ended, on quit, before another computer is opened or
+/// before an update's installer replaces its files: end what it started that
+/// is Job Hound's and outlived it, and wait until that is gone; let go of
+/// the rest, which is the user's (job.rs says which is which). → Ok(a
+/// sentence for the log), or Err(why) when something of Job Hound's still
+/// runs. `for_good`: the shell is ending, so there will be no second try.
+pub fn end_leftovers(wait: Duration, for_good: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
-        job::end_leftovers(wait)
+        job::end_leftovers(wait, for_good)
     }
     #[cfg(not(windows))]
     {
         // Off Windows the helpers end with the server (exit-with-parent).
-        let _ = wait;
+        let _ = (wait, for_good);
         Ok("nothing of the server is left running".to_string())
     }
 }
@@ -203,64 +227,6 @@ fn pipe_lines(from: impl Read + Send + 'static, prefix: &'static str, log: Arc<R
             }
         }
     });
-}
-
-#[cfg(windows)]
-mod job {
-    use std::os::windows::io::AsRawHandle;
-    use std::sync::OnceLock;
-
-    // One job for the shell's whole life. Its handle is closed only when the
-    // shell process ends (however it ends); kill-on-close then ends every
-    // process in it: Node, and everything Node started (they inherit it).
-    static JOB: OnceLock<Result<win32job::Job, String>> = OnceLock::new();
-
-    pub fn adopt(child: &std::process::Child) -> Result<(), String> {
-        let job = JOB.get_or_init(|| {
-            let mut info = win32job::ExtendedLimitInfo::new();
-            info.limit_kill_on_job_close();
-            win32job::Job::create_with_limit_info(&mut info).map_err(|e| e.to_string())
-        });
-        match job {
-            Ok(job) => job.assign_process(child.as_raw_handle() as isize).map_err(|e| e.to_string()),
-            Err(e) => Err(e.clone()),
-        }
-    }
-
-    /// The processes still in the job: none once the server and everything
-    /// it started have ended.
-    fn left(job: &win32job::Job) -> Result<Vec<usize>, String> {
-        job.query_process_id_list().map_err(|e| e.to_string())
-    }
-
-    pub fn end_leftovers(wait: std::time::Duration) -> Result<String, String> {
-        let Some(Ok(job)) = JOB.get() else { return Ok("no server was started here, so nothing of it is running".into()) };
-        let t = std::time::Instant::now();
-        let found = match left(job) {
-            Ok(pids) => pids.len(),
-            Err(e) => return Err(format!("could not ask which of the server's processes still run ({e})")),
-        };
-        if found > 0 {
-            // Ends every process in the job; the job stays usable.
-            unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(job.handle() as _, 1) };
-        }
-        loop {
-            match left(job) {
-                Ok(pids) if pids.is_empty() => {
-                    return Ok(if found == 0 {
-                        "nothing of the server is left running".into()
-                    } else {
-                        format!("ended {found} process(es) the server had left running, in {} ms", t.elapsed().as_millis())
-                    });
-                }
-                Ok(pids) if t.elapsed() >= wait => {
-                    return Err(format!("{} of the server's processes still run after {} s", pids.len(), wait.as_secs()));
-                }
-                Ok(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
-                Err(e) => return Err(format!("could not ask which of the server's processes still run ({e})")),
-            }
-        }
-    }
 }
 
 // Off Windows there is no Job Object. The server's exit-with-parent (its

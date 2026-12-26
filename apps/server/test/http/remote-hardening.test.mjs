@@ -127,7 +127,7 @@ describe("\"lan\": one listener per address found, never the wildcard", () => {
     r.store.setSetting("remote", { enabled: true, bind: "lan" });
     await r.remote.apply();
     assert.equal(r.servers.made.length, 0);
-    assert.match(r.remote.status().message, /^Phone access is on, but .*network.*\.$/);
+    assert.match(r.remote.status().message, /^This is switched on, but .*network.*\.$/);
   });
 
   test("joining a network, changing it and leaving it is followed by the re-check", async t => {

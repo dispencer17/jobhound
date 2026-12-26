@@ -39,14 +39,14 @@ export async function agentAvailability(force = false) {
   return { ok: false, health: null, reason };
 }
 
-/** Where a phone that isn't paired goes to pair. */
+/** Where a device that isn't paired goes to pair. */
 export const PAIR_URL = "/pair";
 
 /** One plain sentence (HTML, nothing from outside in it) for a window that
  *  can't reach the agent right now. `queued` says the work waits meanwhile. */
 export function unavailableSentence(reason, { queued = false } = {}) {
   if (reason === "unpaired") {
-    return `This phone isn't paired with Job Hound yet. <a href="${PAIR_URL}">Pair this phone</a> with the code shown on your computer (⚙ Agent → Phone access), then try again.`;
+    return `This device isn't paired with Job Hound yet. <a href="${PAIR_URL}">Pair this device</a> with the code shown on the computer Job Hound runs on (Agent → Phones and other computers → Pair a device), then try again.`;
   }
   // A window on the computer that Job Hound did not let in, or no longer does
   // (its pass ran out or was lost): only Job Hound itself can open it again.

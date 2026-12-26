@@ -3,6 +3,7 @@ import { STATUSES } from "./glossary.js";
 import { genId, nowISO, todayISO, httpUrl, normalizeUrl, emit } from "./util.js";
 import { activeFactors, scopeOf, setupRow, BUILT_IN } from "./setup-store.js";
 import { DEFAULT_WEIGHT, weightOf } from "./scoring.js";
+import { allPeople, importPeople, movePeopleRole } from "./kv.js";
 
 // ---------- local storage keys ----------
 // One person, one Job Hound: there are no accounts, so the keys carry no
@@ -374,21 +375,12 @@ export function loadState() {
   if (typeof ui.open !== "object" || !ui.open) ui.open = {};
   if (!Array.isArray(ui.compare)) ui.compare = [];
 
-  saveLocal(false);
+  saveLocal();
 }
 
 // ---------- persistence ----------
-let saveTimer;
-export function saveLocal(flash = true) {
+export function saveLocal() {
   localStorage.setItem(KEY, JSON.stringify(state));
-  if (flash) {
-    const c = document.getElementById("savechip");
-    if (c) {
-      c.classList.add("show");
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => c.classList.remove("show"), 900);
-    }
-  }
 }
 export function saveUI() { localStorage.setItem(KEY_UI, JSON.stringify(ui)); }
 
@@ -483,10 +475,11 @@ export function dedupeJobs() {
       if (!keep.deadline && loser.deadline) { keep.deadline = loser.deadline; touched = true; }
       if ((!keep.history || !keep.history.length) && loser.history && loser.history.length) { keep.history = loser.history; touched = true; }
       loser.deleted = true; loser.updated_at = editStamp(loser.updated_at); markJobDirty(loser.id); removed++;
+      movePeopleRole(loser.id, keep.id);
     });
     if (touched) { keep.updated_at = editStamp(keep.updated_at); markJobDirty(keep.id); }
   });
-  if (removed) saveLocal(false);
+  if (removed) saveLocal();
   return removed;
 }
 
@@ -768,13 +761,14 @@ export function restoreOriginals() {
 export function exportBlob() {
   const { schemaVersion, seedVersion, jobs, weights, presets } = state;
   const setup = setupRow()?.payload ?? null;
-  return JSON.stringify({ schemaVersion, seedVersion, jobs, weights, presets, setup }, null, 2);
+  return JSON.stringify({ schemaVersion, seedVersion, jobs, weights, presets, setup, people: allPeople() }, null, 2);
 }
 
 // Accepts a full export ({jobs:[...],weights:{...}}), a v1 export, or a bare
 // array of job objects (append/overwrite by id). Returns count imported.
 export function applyImport(data) {
   const now = nowISO();
+  const roleIds = new Map();   // a role saved here under another id, for the people linked to it
   const upsert = raw => {
     const j = normalizeJob({ ...raw, updated_at: now });
     if (!raw || typeof raw !== "object" || !raw.id) j.id = genId();
@@ -784,7 +778,7 @@ export function applyImport(data) {
       // No id match — if the posting URL already exists, merge onto that job
       // instead of creating a duplicate.
       const dup = findByUrl(j.link);
-      if (dup) { j.id = dup.id; i = state.jobs.findIndex(x => x.id === dup.id); }
+      if (dup) { roleIds.set(j.id, dup.id); j.id = dup.id; i = state.jobs.findIndex(x => x.id === dup.id); }
     }
     if (i >= 0) state.jobs[i] = j; else state.jobs.push(j);
     markJobDirty(j.id);
@@ -810,6 +804,7 @@ export function applyImport(data) {
       state.presetsUpdatedAt = editStamp(state.presetsUpdatedAt);
       markPresetsDirty();
     }
+    importPeople(data.people, roleIds);
   } else {
     throw new Error("unrecognized format");
   }
@@ -828,7 +823,7 @@ export function applyRemoteJob(row) {
   } else {
     state.jobs.push(incoming);
   }
-  saveLocal(false);
+  saveLocal();
   return true;
 }
 
@@ -847,7 +842,7 @@ export function applyRemoteWeights(row) {
   }
   state.weights = normalizeWeights(row.payload?.weights);
   state.weightsUpdatedAt = row.updated_at;
-  saveLocal(false);
+  saveLocal();
   return true;
 }
 
@@ -855,7 +850,7 @@ export function applyRemotePresets(row) {
   if (row.updated_at <= state.presetsUpdatedAt) return false;
   state.presets = normalizePresets(row.payload?.presets);
   state.presetsUpdatedAt = row.updated_at;
-  saveLocal(false);
+  saveLocal();
   return true;
 }
 

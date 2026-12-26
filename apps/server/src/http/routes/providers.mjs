@@ -1,24 +1,33 @@
 // Providers and models: which AI subscriptions on this computer Job Hound may
 // use, and which model does which stage of the work.
 //
-//   GET /api/providers[?refresh=1]   → { providers, models, fetchedAt, config }
+//   GET /api/providers[?refresh=1]   → { providers, models, fetchedAt, config, setup }
 //   PUT /api/providers/:id           { enabled?, binaryPath? } → { id, config }
+//   POST /api/providers/:id/setup    { action: "install" | "update" | "signin" } → 202 { id, setup },
+//                                    or 200 { id, setup: null } when it is done already
+//   DELETE /api/providers/:id/setup  → { id, setup: null }
+//   POST /api/providers/:id/setup/code  { code } → { id }
 //   GET /api/models                  → { models: { primary, stages } }
 //   PUT /api/models                  { primary?, stages? } → { models }
 //
 // A paired phone gets the same answers without program paths, and with any
 // error that names a local file replaced by a sentence (providerForPhone).
+// The setup routes, and `setup` in the list, are only for the computer Job
+// Hound runs on: they start programs there (domain/provider-setup.mjs).
 //
 // Nothing here knows the name of a provider or a model. The list of both is
 // whatever the runtime finds installed and signed in on this machine, and a
 // choice is only saved if it is on that list right now.
-import { HttpError, sendOk, readJson } from "../util.mjs";
+import { HttpError, sendJson, sendOk, readJson } from "../util.mjs";
 
 // The stages a model can be chosen for (pipelines/llm.mjs resolves them).
 export const STAGES = Object.freeze(["discover", "score", "tailor", "apply"]);
 
 const PROVIDER_ROUTE = /^\/api\/providers\/([^/]+)$/;
+const SETUP_ROUTE = /^\/api\/providers\/([^/]+)\/setup(\/code)?$/;
 const MAX_PATH = 1024;
+// An action, or a pasted code: a few thousand characters at most.
+const SMALL_BODY = 64 * 1024;
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -140,15 +149,27 @@ export function applyProviderConfig(runtime, setting) {
   return changed;
 }
 
+/**
+ * applyProviderConfig(), and what goes with it: an install or sign-in under
+ * way for a provider that was switched off or given another program is
+ * stopped. Not waited for: the feed says when it is gone.
+ */
+export function followProviderConfig({ runtime, providerSetup }, setting) {
+  const changed = applyProviderConfig(runtime, setting);
+  const jobs = changed.length ? providerSetup.all() : {};
+  for (const id of changed) if (jobs[id]?.state === "running") providerSetup.cancel(id);
+  return changed;
+}
+
 // The providers in a catalog that could answer a call now (switched on and
-// signed in), as one comparable text. The same test as pipelines/llm.mjs
-// canAnswer, which the search and the scheduler use.
-const readyKey = providers => providers
+// signed in). The same test as pipelines/llm.mjs canAnswer, which the search
+// and the scheduler use.
+const readyIds = providers => providers
   .filter(p => isObject(p) && p.enabled !== false && p.authenticated === true && (p.status === "ready" || p.status === "no_models"))
-  .map(p => String(p.id)).sort().join("\n");
+  .map(p => String(p.id)).sort();
 
 export function routes(ctx) {
-  const { store, runtime, events } = ctx;
+  const { store, runtime, events, providerSetup } = ctx;
   // Which providers were ready when the list was last read here (null: not
   // read yet). See the GET below.
   let lastReady = null;
@@ -251,9 +272,44 @@ export function routes(ctx) {
     // Also done by app.mjs when the setting's change event arrives; repeated
     // here so the route works the same wherever it is mounted. The second
     // call finds nothing left to change.
-    applyProviderConfig(runtime, row.payload);
+    followProviderConfig(ctx, row.payload);
     events.publish("providers", { changed: "providers", id });
     sendOk(res, { id, config: who?.trusted ? row.payload : configForPhone(row.payload) });
+  }
+
+  // The one field a setup request may carry. Anything else is refused: which
+  // program is fetched, and from where, is never the browser's to say.
+  async function oneField(req, name) {
+    const body = await readJson(req, SMALL_BODY);
+    if (!isObject(body)) throw new HttpError(400, `Send this as { "${name}": "..." }.`);
+    for (const key of Object.keys(body)) {
+      if (key !== name) throw new HttpError(400, `"${key.slice(0, 40)}" is not something this can be told ("${name}").`);
+    }
+    return body[name];
+  }
+
+  // Installing, updating or signing in to a provider's program.
+  async function setupRoute(req, res, name, forCode, who) {
+    const { method } = req;
+    if (forCode ? method !== "POST" : method !== "POST" && method !== "DELETE") {
+      throw new HttpError(405, forCode ? "A sign-in code is sent with POST." : "Setting up a program is started with POST and stopped with DELETE.");
+    }
+    // Before anything else is said: these start programs on this computer.
+    if (!who?.trusted) throw new HttpError(403, "An AI program can only be installed or signed in to on the computer Job Hound runs on.");
+    let id;
+    try { id = decodeURIComponent(name); } catch { id = null; }
+    if (!providerIds().includes(id)) throw new HttpError(404, "There is no provider with that name on this computer.");
+
+    if (forCode) {
+      providerSetup.sendCode(id, await oneField(req, "code"));
+      sendOk(res, { id });
+    } else if (method === "POST") {
+      const setup = await providerSetup.start(id, await oneField(req, "action"));
+      sendJson(res, setup ? 202 : 200, { ok: true, id, setup });
+    } else {
+      await providerSetup.cancel(id);
+      sendOk(res, { id, setup: null });
+    }
   }
 
   return async function providerRoutes(req, res, url, who) {
@@ -277,12 +333,23 @@ export function routes(ctx) {
       // can start a search that was waiting for a provider. A window that
       // reads the list because of this event finds the same set, so it does
       // not set off another.
-      const ready = readyKey(providers);
+      const readyNow = readyIds(providers);
+      const ready = readyNow.join("\n");
       if (refresh || ready !== lastReady) events.publish("providers", { changed: "catalog" });
       lastReady = ready;
+      // An install or sign-in that failed, for a provider that is ready after
+      // all (the user did it another way): there is nothing left to report.
+      const jobs = providerSetup.all();
+      for (const id of readyNow) if (jobs[id]?.state === "failed") providerSetup.cancel(id);
       sendOk(res, who?.trusted
-        ? { providers, models: catalog.models, fetchedAt: catalog.fetchedAt, config: isObject(config) ? config : {} }
+        ? { providers, models: catalog.models, fetchedAt: catalog.fetchedAt, config: isObject(config) ? config : {}, setup: providerSetup.all() }
         : { providers: providers.map(providerForPhone), models: catalog.models, fetchedAt: catalog.fetchedAt, config: configForPhone(config) });
+      return true;
+    }
+
+    const s = SETUP_ROUTE.exec(pathname);
+    if (s) {
+      await setupRoute(req, res, s[1], Boolean(s[2]), who);
       return true;
     }
 

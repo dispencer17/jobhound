@@ -3,7 +3,8 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 
-import { boot, fakeRuntime, defaultProviders } from "./core-helpers.mjs";
+import { boot, fakeRuntime, defaultProviders, until, T0 } from "./core-helpers.mjs";
+import { withSetup, setupProviders } from "../domain/provider-setup-fakes.mjs";
 import { applyProviderConfig, namesLocalPath, STAGES } from "../../src/http/routes/providers.mjs";
 
 const EMPTY_MODELS = { primary: null, stages: { discover: null, score: null, tailor: null, apply: null } };
@@ -183,6 +184,18 @@ describe("GET /api/providers from a paired phone", () => {
     } finally { await own.close(); }
   });
 
+  test("nor does a phone get the command that updates a program", async () => {
+    const providers = defaultProviders();
+    Object.assign(providers[0], { needsUpdate: true, updateCommand: { command: LOCAL, args: ["update"] }, canInstall: true, installFrom: "alpha.example" });
+    const own = await boot({ runtime: fakeRuntime(providers) });
+    try {
+      assert.deepEqual((await own.request("GET", "/api/providers")).json.providers[0].updateCommand, { command: LOCAL, args: ["update"] });
+      const phone = await own.request("GET", "/api/providers", { headers: { "x-who": "paired" } });
+      assert.equal(Object.hasOwn(phone.json.providers[0], "updateCommand"), false);
+      assert.ok(!phone.text.includes("AppData"), phone.text);
+    } finally { await own.close(); }
+  });
+
   test("a model whose description happens to look like a path is still listed for a phone", async () => {
     const providers = defaultProviders();
     providers[0].models[0].description = "Fast and cheap /quick replies";
@@ -316,6 +329,275 @@ describe("PUT /api/providers/:id", () => {
       assert.equal(res.status, 405, method);
     }
     assert.equal((await app.request("PUT", "/api/providers/alpha/extra", { json: { enabled: true } })).status, 404);
+  });
+});
+
+// Installing, updating and signing in to a provider's program: the routes.
+// What a job does from start to end is domain/provider-setup.test.mjs.
+describe("/api/providers/:id/setup", () => {
+  const phone = { "x-who": "paired" };
+
+  /** An app whose runtime can set programs up (and starts nothing). */
+  async function app(t) {
+    const providers = setupProviders();
+    const runtime = withSetup(fakeRuntime(providers), providers);
+    const own = await boot({ runtime });
+    t.after(() => own.close());
+    return Object.assign(own, {
+      providers, runtime,
+      post: (id, json, headers) => own.request("POST", `/api/providers/${id}/setup`, { json, headers }),
+      stop: (id, headers) => own.request("DELETE", `/api/providers/${id}/setup`, { headers }),
+      code: (id, json, headers) => own.request("POST", `/api/providers/${id}/setup/code`, { json, headers }),
+      jobs: async () => (await own.request("GET", "/api/providers")).json.setup
+    });
+  }
+
+  test("a start is a 202 with the job, and the list has it from then on", async t => {
+    const own = await app(t);
+    assert.deepEqual(await own.jobs(), {});
+    const res = await own.post("alpha", { action: "install" });
+    assert.equal(res.status, 202);
+    const setup = { action: "install", state: "running", startedAt: T0, url: "", takesCode: false, message: "", detail: "" };
+    assert.deepEqual(res.json, { ok: true, id: "alpha", setup });
+    assert.deepEqual(await own.jobs(), { alpha: setup });
+    assert.deepEqual(own.runtime.setups.map(c => [c.id, c.action]), [["alpha", "install"]]);
+  });
+
+  test("two starts in the same moment: one 202 and one 409", async t => {
+    const own = await app(t);
+    const answers = await Promise.all([own.post("alpha", { action: "install" }), own.post("alpha", { action: "install" })]);
+    assert.deepEqual(answers.map(r => r.status).sort(), [202, 409]);
+    assert.match(answers.find(r => r.status === 409).json.error, /already busy/);
+    assert.equal(own.runtime.setups.length, 1);
+  });
+
+  test("a body that asks for anything else is a 400, and nothing starts", async t => {
+    const own = await app(t);
+    for (const [body, pattern] of [
+      [{}, /"install", "update" or "signin"/],
+      [{ action: "uninstall" }, /"install", "update" or "signin"/],
+      [{ action: ["install"] }, /"install", "update" or "signin"/],
+      [{ action: "install", url: "https://alpha.example/other.ps1" }, /"url" is not/],
+      [[], /"action"/]
+    ]) {
+      const res = await own.post("alpha", body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.match(res.json.error, pattern);
+    }
+    const large = await own.post("alpha", { action: "install", more: "x".repeat(100 * 1024) });
+    assert.equal(large.status, 413);
+    assert.equal(own.runtime.setups.length, 0);
+  });
+
+  test("not possible for this program, or with this runtime: 400", async t => {
+    const own = await app(t);
+    own.runtime.onSetup = () => null;
+    const res = await own.post("alpha", { action: "install" });
+    assert.equal(res.status, 400);
+    assert.match(res.json.error, /can't install Alpha/);
+
+    const old = await boot();
+    t.after(() => old.close());
+    const none = await old.request("POST", "/api/providers/alpha/setup", { json: { action: "install" } });
+    assert.equal(none.status, 400);
+    assert.deepEqual((await old.request("GET", "/api/providers")).json.setup, {});
+  });
+
+  test("a provider this computer does not have is a 404 on each of them", async t => {
+    const own = await app(t);
+    for (const id of ["gamma", "constructor", "__proto__", "%E0%A4%A", "a%2Fb"]) {
+      assert.equal((await own.post(id, { action: "install" })).status, 404, id);
+      assert.equal((await own.stop(id)).status, 404, id);
+      assert.equal((await own.code(id, { code: "abc" })).status, 404, id);
+    }
+  });
+
+  test("other methods are a 405, and nothing else is under a provider", async t => {
+    const own = await app(t);
+    for (const method of ["GET", "PUT"]) assert.equal((await own.request(method, "/api/providers/alpha/setup")).status, 405, method);
+    for (const method of ["GET", "PUT", "DELETE"]) assert.equal((await own.request(method, "/api/providers/alpha/setup/code")).status, 405, method);
+    assert.equal((await own.post("alpha/setup", { action: "install" })).status, 404);
+  });
+
+  test("a paired device may do none of it and sees none of it; an unpaired one is not let in", async t => {
+    const own = await app(t);
+    for (const res of [await own.post("alpha", { action: "install" }, phone), await own.stop("alpha", phone), await own.code("alpha", { code: "abc" }, phone)]) {
+      assert.equal(res.status, 403);
+      assert.match(res.json.error, /only be .* on the computer Job Hound runs on/);
+    }
+    // Not even whether there is such a provider.
+    assert.equal((await own.post("gamma", { action: "install" }, phone)).status, 403);
+    assert.equal(own.runtime.setups.length, 0);
+    for (const who of ["stranger", "locked"]) assert.equal((await own.post("alpha", { action: "install" }, { "x-who": who })).status, 401, who);
+
+    const feed = await own.feed({ headers: phone });
+    try {
+      await feed.next("hello");
+      await own.post("beta", { action: "signin" });
+      own.runtime.setups[0].onUrl("https://beta.example/sign-in?state=abc");
+      const list = await own.request("GET", "/api/providers", { headers: phone });
+      assert.equal(list.status, 200);
+      assert.equal(Object.hasOwn(list.json, "setup"), false);
+      own.runtime.setups[0].finish({ reason: "failed", detail: "words of the program" });
+      await until(async () => (await own.jobs()).beta.state === "failed", "the job to fail");
+      const after = await own.request("GET", "/api/providers", { headers: phone });
+      assert.ok(!/sign-in\?|words of the program|didn't finish/.test(list.text + after.text));
+      own.events.publish("providers", { changed: "end" });
+      await until(() => feed.events.some(e => e.data.changed === "end"), "the feed to catch up");
+      const seen = feed.events.filter(e => e.event === "providers" && e.data.changed === "setup");
+      assert.deepEqual(seen, [], "it is not told that there was a start, an address or a failure");
+      assert.ok(feed.events.some(e => e.event === "providers" && e.data.changed === "catalog"), "but still that the list is a new one");
+    } finally { feed.close(); }
+  });
+
+  test("the path of an older copy is for the computer alone", async t => {
+    const own = await app(t);
+    const feed = await own.feed({ headers: phone });
+    try {
+      await feed.next("hello");
+      await own.post("alpha", { action: "update" });
+      Object.assign(own.providers[0], { needsUpdate: true, binaryPath: "C:\\Tools\\alpha.cmd", updateCommand: { command: "C:\\Tools\\alpha.cmd", args: ["update"] } });
+      own.runtime.setups[0].finish({ ok: true });
+      await until(async () => (await own.jobs()).alpha?.state === "failed", "the job to fail");
+      assert.match((await own.jobs()).alpha.message, /older copy at C:\\Tools\\alpha\.cmd/);
+      const seen = await own.request("GET", "/api/providers", { headers: phone });
+      assert.equal(seen.status, 200);
+      own.events.publish("providers", { changed: "end" });
+      await until(() => feed.events.some(e => e.data.changed === "end"), "the feed to catch up");
+      assert.ok(!(seen.text + JSON.stringify(feed.events)).includes("Tools"));
+    } finally { feed.close(); }
+  });
+
+  test("installed outside Job Hound a moment ago: 200 without a job, and the open windows look again", async t => {
+    const own = await app(t);
+    await own.jobs();
+    const feed = await own.feed();
+    try {
+      await feed.next("hello");
+      Object.assign(own.providers[0], { installed: true, status: "auth_required" });
+      own.runtime.onSetup = () => null;
+      const res = await own.post("alpha", { action: "install" });
+      assert.deepEqual([res.status, res.json], [200, { ok: true, id: "alpha", setup: null }]);
+      await until(() => feed.events.some(e => e.event === "providers" && e.data.changed === "catalog"), "the news");
+    } finally { feed.close(); }
+  });
+
+  test("a sign-in over the feed: the address, the code, the end", async t => {
+    const own = await app(t);
+    const feed = await own.feed();
+    try {
+      await feed.next("hello");
+      await own.jobs();
+      assert.deepEqual((await feed.next("providers")).data, { changed: "catalog" }, "the first read of the list");
+
+      await own.post("beta", { action: "signin" });
+      assert.deepEqual((await feed.next("providers")).data, { changed: "setup", id: "beta" });
+      assert.equal((await own.jobs()).beta.takesCode, true);
+
+      const [call] = own.runtime.setups;
+      call.onUrl("https://beta.example/sign-in?state=abc");
+      assert.deepEqual((await feed.next("providers")).data, { changed: "setup", id: "beta" });
+      assert.equal((await own.jobs()).beta.url, "https://beta.example/sign-in?state=abc");
+
+      const sent = await own.code("beta", { code: " abc#123 " });
+      assert.equal(sent.status, 200);
+      assert.deepEqual(sent.json, { ok: true, id: "beta" });
+      assert.deepEqual(call.codes, ["abc#123"]);
+
+      Object.assign(own.providers[1], { status: "ready", authenticated: true });
+      call.finish({ ok: true });
+      assert.deepEqual((await feed.next("providers")).data, { changed: "setup", id: "beta" });
+      assert.deepEqual((await feed.next("providers")).data, { changed: "catalog" });
+      assert.deepEqual(await own.jobs(), {});
+    } finally { feed.close(); }
+  });
+
+  test("a code: 400 for what cannot be one, 409 when nothing waits for it", async t => {
+    const own = await app(t);
+    assert.equal((await own.code("beta", { code: "abc" })).status, 409);
+    await own.post("alpha", { action: "install" });
+    assert.equal((await own.code("alpha", { code: "abc" })).status, 409, "an installer takes no code");
+    await own.post("beta", { action: "signin" });
+    for (const body of [{}, [], { code: "" }, { code: 5 }, { code: "a\nb" }, { code: "a\u0000" }, { code: "x".repeat(4097) }, { code: "abc", action: "signin" }]) {
+      assert.equal((await own.code("beta", body)).status, 400, JSON.stringify(body).slice(0, 40));
+    }
+    assert.equal((await own.code("beta", { code: "x".repeat(4096) })).status, 200);
+  });
+
+  test("DELETE stops a running job and drops a failed one", async t => {
+    const own = await app(t);
+    const nothing = await own.stop("alpha");
+    assert.equal(nothing.status, 200);
+    assert.deepEqual(nothing.json, { ok: true, id: "alpha", setup: null });
+
+    await own.post("alpha", { action: "install" });
+    const res = await own.stop("alpha");
+    assert.deepEqual([res.status, res.json], [200, { ok: true, id: "alpha", setup: null }]);
+    assert.equal(own.runtime.setups[0].signal.aborted, true);
+    assert.deepEqual(await own.jobs(), {});
+
+    await own.post("alpha", { action: "install" });
+    own.runtime.setups[1].finish({ reason: "offline", detail: "no route" });
+    await until(async () => (await own.jobs()).alpha?.state === "failed", "the job to fail");
+    assert.deepEqual(await own.jobs(), { alpha: {
+      action: "install", state: "failed", startedAt: T0, url: "", takesCode: false,
+      message: "Job Hound couldn't reach alpha.example. Check the internet connection and try again.", detail: "no route"
+    } });
+    assert.equal((await own.stop("alpha")).status, 200);
+    assert.deepEqual(await own.jobs(), {});
+  });
+
+  test("a failed job goes when the list finds the provider ready after all", async t => {
+    const own = await app(t);
+    await own.post("beta", { action: "signin" });
+    own.runtime.setups[0].finish({ reason: "timeout" });
+    await until(async () => (await own.jobs()).beta?.state === "failed", "the job to fail");
+    // Still not signed in: it stays, however often the list is read.
+    assert.equal((await own.jobs()).beta.state, "failed");
+    // Signed in outside Job Hound.
+    Object.assign(own.providers[1], { status: "ready", authenticated: true });
+    assert.deepEqual(await own.jobs(), {});
+    // A running job is not touched by it.
+    await own.post("beta", { action: "signin" });
+    assert.equal((await own.jobs()).beta.state, "running");
+  });
+
+  test("switching the provider off, or giving it another program, stops its running job", async t => {
+    const own = await app(t);
+    const put = json => own.request("PUT", "/api/providers/alpha", { json });
+    await own.post("alpha", { action: "install" });
+    await own.post("beta", { action: "signin" });
+
+    await put({ enabled: true });
+    assert.equal(own.runtime.setups[0].signal.aborted, false, "nothing changed");
+
+    assert.equal((await put({ enabled: false })).status, 200);
+    assert.equal(own.runtime.setups[0].signal.aborted, true);
+    await until(async () => !(await own.jobs()).alpha, "the job to be gone");
+    const off = await own.post("alpha", { action: "install" });
+    assert.equal(off.status, 400);
+    assert.match(off.json.error, /switched off/);
+
+    await put({ enabled: true });
+    await own.post("alpha", { action: "install" });
+    await put({ binaryPath: "C:/Tools/alpha.exe" });
+    assert.equal(own.runtime.setups[2].signal.aborted, true);
+
+    assert.equal((await own.jobs()).beta.state, "running", "the other provider's job goes on");
+  });
+
+  test("nothing about a job is logged or stored", async t => {
+    const own = await app(t);
+    await own.post("beta", { action: "signin" });
+    own.runtime.setups[0].onUrl("https://beta.example/sign-in?state=secret-state");
+    await own.code("beta", { code: "secret-code" });
+    own.runtime.setups[0].finish({ reason: "failed", detail: "secret-words" });
+    await until(async () => (await own.jobs()).beta?.state === "failed", "the job to fail");
+    own.runtime.onSetup = () => { throw new Error("secret-error"); };
+    await own.post("alpha", { action: "install" });
+    assert.deepEqual(own.logged, []);
+    assert.deepEqual(own.store.listSettingRows(), []);
+    assert.deepEqual(own.engine.list(), []);
   });
 });
 

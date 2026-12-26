@@ -99,7 +99,7 @@ const reachedNoModel = t => t?.result?.noModel === true;
 // The settings whose change can make a search due, or make one possible.
 const WATCHED = new Set(["agent", "providers", "models", "setup"]);
 // What status() says while titles wait for a setup (see NO SETUP YET above).
-export const SETUP_FIRST = "Your setup was never reviewed. Review your setup in ⚙ Agent → Setup, or import your setup file, before the weekly search runs.";
+export const SETUP_FIRST = "Your setup was never reviewed. Review your setup in Agent → Setup, or import your setup file, before the weekly search runs.";
 // What status() says when a check itself failed (see tick()).
 const CHECK_FAILED = "Job Hound couldn't check whether a search is due. The Job Hound window on the computer says why.";
 
@@ -277,8 +277,11 @@ export function createScheduler(ctx, { intervalMs = HOUR, bootDelayMs = BOOT_DEL
   // The providers route tells the open windows that the provider list or the
   // model choices changed (http/routes/providers.mjs): that includes a fresh
   // look that found a provider newly signed in, which changes no setting.
-  function onFeed(type) {
-    if (type === "providers") checkSoon();
+  // Not the steps of an install or sign-in under way ("setup"): no provider
+  // became ready by one, and a check could start its program in the middle of
+  // it. One that worked is followed by "catalog".
+  function onFeed(type, data) {
+    if (type === "providers" && data?.changed !== "setup") checkSoon();
   }
 
   // A search that just ended. Run now pressed while it was running finds

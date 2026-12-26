@@ -320,7 +320,7 @@ describe("scheduler.tick: titles but no setup yet", () => {
     try {
       const out = await t.scheduler.tick();
       assert.equal(out.started, false);
-      assert.match(out.reason, /Review your setup in ⚙ Agent → Setup, or import your setup file, before the weekly search runs\./);
+      assert.match(out.reason, /Review your setup in Agent → Setup, or import your setup file, before the weekly search runs\./);
       assert.equal(t.scheduler.status().reason, out.reason);
       assert.equal(t.engine.started.length, 0);
     } finally { t.close(); }
@@ -741,6 +741,26 @@ describe("scheduler: no AI model yet", () => {
       events.publish("providers", { changed: "models" });
       await settle();
       assert.equal(t.engine.started.length, 0, "a stopped scheduler starts nothing");
+    } finally { t.close(); }
+  });
+
+  test("an install or sign-in under way causes no check; the list changing at its end does", async () => {
+    const llm = fakeModels(NO_PROVIDER);
+    const events = fakeFeed();
+    const t = setup({ agent: { enabled: true, last_run: null }, llm, events });
+    try {
+      t.scheduler.start();
+      for (let i = 0; i < 3; i++) {
+        events.publish("providers", { changed: "setup", id: "alpha" });
+        await settle();
+      }
+      assert.equal(llm.asked.length, 0, "the providers are not looked at in the middle of it");
+      llm.answer = { ok: true, checked: true };
+      events.publish("providers", { changed: "setup", id: "alpha" });
+      events.publish("providers", { changed: "catalog" });
+      await settle();
+      assert.equal(llm.asked.length, 1);
+      assert.equal(t.engine.started.length, 1);
     } finally { t.close(); }
   });
 

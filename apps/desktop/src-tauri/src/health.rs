@@ -30,7 +30,7 @@ use serde_json::Value;
 pub const SUPPORTED_API: &[u64] = &[2];
 
 /// The most of an answer the shell reads; a health answer is a few hundred bytes.
-const MAX_ANSWER: u64 = 256 * 1024;
+pub const MAX_ANSWER: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
@@ -154,7 +154,7 @@ fn request_text(port: u16, nonce: Option<&str>, header: Option<&str>) -> String 
 /// nothing at all, or the start of an HTTP answer that stopped part way.
 /// Anything else (a banner of another protocol) is an answer from another
 /// program.
-fn is_silence(raw: &[u8]) -> bool {
+pub fn is_silence(raw: &[u8]) -> bool {
     raw.is_empty() || (raw.starts_with(b"HTTP/1.") && http_body(raw).is_none())
 }
 
@@ -235,11 +235,10 @@ fn dechunk(mut rest: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(body);
         }
-        if rest.len() < size + 2 {
-            return None;
-        }
-        body.extend_from_slice(&rest[..size]);
-        rest = &rest[size + 2..];
+        // The size is whatever the other side wrote, up to the largest
+        // number there is: it is added to nothing.
+        body.extend_from_slice(rest.get(..size)?);
+        rest = rest[size..].get(2..)?;
     }
 }
 
@@ -336,6 +335,64 @@ mod tests {
         assert_eq!(read_answer(raw.as_bytes()), Probe::JobHound(JobHound { api: Some(2), running: 0, waiting: 3, counted: true, proof: None }));
         // Cut off mid-chunk: not an answer.
         assert_eq!(read_answer(&raw.as_bytes()[..raw.len() - 12]), Probe::Other);
+    }
+
+    #[test]
+    fn a_hostile_answer_is_other_and_never_ends_the_program() {
+        // Anyone on the network can answer (connect.rs), and the release
+        // build ends at the first panic.
+        let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for chunk in [
+            // size + 2 is past the largest number there is.
+            "ffffffffffffffff\r\nabc\r\n",
+            "fffffffffffffffe\r\nabc\r\n",
+            "fffffffffffffffd\r\nabc\r\n",
+            "7fffffffffffffff\r\nabc\r\n",
+            "ffffffff\r\nabc\r\n",
+            "fffffffe\r\nabc\r\n",
+            // More than a number can hold, and what is no size at all.
+            "fffffffffffffffff\r\nabc\r\n",
+            "-1\r\nabc\r\n",
+            "+-2\r\nabc\r\n",
+            "\r\nabc\r\n",
+            ";ext\r\nabc\r\n",
+            "zz\r\nabc\r\n",
+            "\u{661}\r\nabc\r\n",
+            // Cut off at every place of a chunk.
+            "3",
+            "3\r",
+            "3\r\n",
+            "3\r\nabc",
+            "3\r\nabc\r",
+            "3\r\nabc\r\n",
+        ] {
+            assert_eq!(read_answer(format!("{head}{chunk}").as_bytes()), Probe::Other, "{chunk:?}");
+        }
+        for (what, raw) in [
+            ("a length past the largest number", &b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n{}"[..]),
+            ("a length that is no number", b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\n{}"),
+            ("a negative length", b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n{}"),
+            ("no status", b"HTTP/1.1\r\n\r\n"),
+            ("a status past u16", b"HTTP/1.1 70000 OK\r\n\r\n{}"),
+            ("a head that is not UTF-8", b"HTTP/1.1 200 OK\r\nX: \xff\xfe\r\n\r\n{}"),
+            ("only the end of a head", b"\r\n\r\n"),
+            ("a name without a value", b"HTTP/1.1 200 OK\r\nTransfer-Encoding\r\n:\r\n\r\n[]"),
+            ("a body that is not UTF-8", b"HTTP/1.1 200 OK\r\n\r\n\xff\xfe{\x00"),
+        ] {
+            assert_eq!(read_answer(raw), Probe::Other, "{what}");
+            let _ = is_silence(raw);
+        }
+        // JSON nested deeper than a stack: refused, not followed.
+        let deep = format!("HTTP/1.1 200 OK\r\n\r\n{}", "[".repeat(200_000));
+        assert_eq!(read_answer(deep.as_bytes()), Probe::Other);
+        // Every start of a good answer, as when the connection breaks off.
+        let body = r#"{"app":"job-hound","api":2,"proof":"ab"}"#;
+        let good = format!("{head}{:x};a=b\r\n{body}\r\n0\r\n\r\n", body.len());
+        for n in 0..good.len() {
+            let _ = read_answer(&good.as_bytes()[..n]);
+            let _ = is_silence(&good.as_bytes()[..n]);
+        }
+        assert!(read_answer(good.as_bytes()).is_usable());
     }
 
     #[test]

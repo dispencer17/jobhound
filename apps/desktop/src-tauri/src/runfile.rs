@@ -278,6 +278,33 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// The file a server holds in its data folder as long as it runs
+/// (apps/server/src/core/runfile.mjs LOCK_FILE).
+#[cfg(windows)]
+const LOCK_NAME: &str = "run.lock";
+
+/// Whether a server holds this data folder now; None when the system does
+/// not say. On Windows the server keeps the file open for itself alone, so
+/// that opening it is refused; it is only opened to read, and let go of at
+/// once. Elsewhere the file names a process, which may be long gone: None.
+pub fn held(data_dir: &Path) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        match std::fs::File::open(data_dir.join(LOCK_NAME)) {
+            Ok(_) => Some(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Some(true),
+            Err(_) => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data_dir;
+        None
+    }
+}
+
 /// Whether a process with this id is running. A process this user may not
 /// look at counts as running: the system does not say it has ended.
 #[cfg(windows)]
@@ -529,6 +556,23 @@ mod tests {
             assert!(!said.is_empty() && !said.contains(S) && !said.contains("/open/"), "{said}");
         }
         assert!(now().is_some_and(|d| d.as_secs() > 1_700_000_000));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_data_folder_is_held_while_a_server_has_its_lock_file_open_for_itself() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("jh-desktop-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(held(&dir), Some(false), "no such folder");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(held(&dir), Some(false), "no server ever ran");
+        let lock = dir.join(LOCK_NAME);
+        let hold = std::fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&lock).unwrap();
+        assert_eq!(held(&dir), Some(true));
+        drop(hold);
+        assert_eq!(held(&dir), Some(false), "left behind by a server that was ended");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -256,7 +256,7 @@ export function createLocalKey({ root, log = () => {}, platform = process.platfo
       try { fs.rmSync(tmp, { force: true }); } catch { /* it was never made */ }
       throw failed("write", e);
     }
-    say("local-key.json was damaged, so Job Hound made a new key. Each browser has to be opened from Job Hound again, and each phone paired again.");
+    say("local-key.json was damaged, so Job Hound made a new key. Each browser has to be opened from Job Hound again, and each paired device paired again.");
     return key;
   }
 

@@ -222,6 +222,7 @@ test("when the log can't be read, nothing is written over it", async () => {
   } finally { warn.mock.restore(); }
 });
 
+globalThis.CSS ||= { escape: s => String(s) };
 test("Keep it: the feedback dialog still says why the agent hesitated, and the log gets the reasons and the link", async () => {
   const j = st.addJob({
     company: "Acme", role: "Engineer", link: "https://jobs.example.test/acme/9", listing: "review",
@@ -235,7 +236,7 @@ test("Keep it: the feedback dialog still says why the agent hesitated, and the l
   await settle();
   assert.deepEqual(st.getJob(j.id).review.reasons, [], "the decision cleared the reasons on the job");
   const html = $("modalbox").innerHTML;
-  assert.match(html, /The agent hesitated because: Scored just under your match threshold; Location isn&#39;t one you listed\./);
+  assert.match(html, /Why it asked: Scored just under your match threshold; Location isn&#39;t one you listed</);
   const logged = puts().find(c => c.url === "/api/settings/decisions").body.payload.items[0];
   assert.equal(logged.link, "https://jobs.example.test/acme/9");
   assert.deepEqual(logged.reasons, ["below-fit", "location-outside"]);
@@ -427,7 +428,7 @@ test("Done switches the search on (weekly), keeping what Job Hound wrote into `a
 
 test("the walk-through's last step says the first search starts once an AI provider is connected", () => {
   assert.match(onboarding.DONE_TEXT, /as soon as an AI provider is connected/);
-  assert.match(onboarding.DONE_TEXT, /see AI providers & models in ⚙ Agent/);
+  assert.match(onboarding.DONE_TEXT, /see AI providers & models in Agent/);
   assert.doesNotMatch(onboarding.DONE_TEXT, /this week/);
 });
 

@@ -36,6 +36,8 @@ import {
 import { structuredPromptEnvelope } from "../json.mjs";
 
 const PROVIDER = "codex";
+// A pay-as-you-go key would bill the API instead of the ChatGPT subscription.
+const API_KEY_VARS = Object.freeze(["OPENAI_API_KEY"]);
 const CLIENT_INFO = { name: "job-hound-agent-runtime", title: "Job Hound Agent Runtime", version: "0.1.0" };
 
 /**
@@ -282,7 +284,7 @@ export function createCodexAdapter({
   // Start the app-server and do the handshake. A handshake that fails or hangs
   // stops the process before the error is passed on, with its stderr attached.
   async function openClient({ cwd, onNotification, onRequest, signal }) {
-    const env = cleanEnv(keepApiKeys ? [] : ["OPENAI_API_KEY"], extraEnv);
+    const env = cleanEnv(keepApiKeys ? [] : API_KEY_VARS, extraEnv);
     const client = new JsonRpcStdioClient({ command: binary, args, cwd, env, onNotification, onRequest });
     try {
       await client.request("initialize", {
@@ -885,14 +887,27 @@ export const CodexDriver = {
   displayName: "OpenAI Codex (ChatGPT Subscription)",
   protocol: "codex-app-server",
   description: "Uses your ChatGPT Plus/Pro/Team subscription via `codex app-server`.",
-  installHint: "Install the Codex desktop app, or run `npm install -g @openai/codex`.",
+  installHint: process.platform === "win32"
+    ? "PowerShell: irm https://chatgpt.com/codex/install.ps1 | iex"
+    : "Install the Codex desktop app, or run `npm install -g @openai/codex`.",
   loginHint: "Open the Codex app, or run `codex` in a terminal once, and sign in with your ChatGPT account.",
   builtinTools: CODEX_BUILTIN_TOOLS,
+  // The variable makes the script ask nothing.
+  installer: Object.freeze({
+    win32: Object.freeze({
+      url: "https://chatgpt.com/codex/install.ps1", from: "chatgpt.com", env: Object.freeze({ CODEX_NON_INTERACTIVE: "1" })
+    })
+  }),
+  pathVariable: "CODEX_BINARY",
+  apiKeyVars: API_KEY_VARS,
+  // `codex login` waits for the browser to come back to it; it reads no code.
+  signInTakesCode: false,
 
   /**
    * Find the Codex CLI: the configured path only, when one is set; otherwise
-   * PATH (on Windows npm's codex.cmd, never its extensionless sh shim), npm's
-   * global folder, then the desktop app's bundled codex.exe.
+   * PATH (on Windows npm's codex.cmd, never its extensionless sh shim), the
+   * folder of Codex's own installer, npm's global folder, then the desktop
+   * app's bundled codex.exe.
    * @param {object} [config]
    * @param {{ env?: Record<string, string | undefined>, platform?: string, baseDirs?: string[] }} [where]
    *   for tests: the environment and platform to look with, and the install
@@ -923,6 +938,7 @@ export const CodexDriver = {
       binaryPath: found.path,
       installHint: this.installHint,
       loginHint: this.loginHint,
+      loginCommand: found.path ? { command: found.path, args: ["login"] } : null,
       ...(found.error ? { error: found.error } : {})
     };
   },

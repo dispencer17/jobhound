@@ -33,7 +33,7 @@ describe("limits per kind", () => {
   });
 
   test("the default limits", () => {
-    assert.deepEqual({ ...LIMITS }, { apply: 1, tailor: 2, cleanup: 1, addrole: 3, search: 1 });
+    assert.deepEqual({ ...LIMITS }, { apply: 1, tailor: 2, cleanup: 1, addrole: 3, search: 1, people: 2, signals: 2 });
   });
 
   test("every kind in LIMITS has a working counter", async () => {

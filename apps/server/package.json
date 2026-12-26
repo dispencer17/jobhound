@@ -1,10 +1,10 @@
 {
   "name": "@job-hound/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Job Hound's local server: SQLite data, documents, the task engine, the search / tailor / apply pipelines on the user's own AI subscription, and phone access over Tailscale.",
+  "description": "Job Hound's local server: SQLite data, documents, the task engine, the search / tailor / apply pipelines on the user's own AI subscription, and access from your phone and other computers over Tailscale.",
   "bin": {
     "job-hound": "./src/index.mjs"
   },

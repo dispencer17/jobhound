@@ -1,7 +1,7 @@
 // The app's data layer against the REAL server: jobs, settings and documents.
 //   · a job saved in one window lands on the server and reaches a second
 //     window over the live feed; an older write loses; a delete carries
-//   · weights, weight presets and the six kv rows each make the round trip
+//   · weights, weight presets and the seven kv rows each make the round trip
 //   · updateSetting never overwrites what the server wrote between its read
 //     and its write (compare-and-swap), and gives up with a 409 when the row
 //     keeps changing
@@ -36,7 +36,7 @@ test("a job saved in one window reaches the server and the other window; an olde
   assert.equal(stored.updated_at, job.updated_at, "stored under the stamp the app gave it");
   assert.deepEqual(A.st.getDirty().jobs, {}, "nothing left to push");
   assert.equal(A.chip.dataset.kind, "synced");
-  assert.equal(A.chip.textContent, "✓ Saved");
+  assert.equal(A.chip.textContent, "Saved");
 
   await until(() => B.st.getJob(job.id), "the job to reach the second window");
   assert.equal(B.st.getJob(job.id).role, "Process Engineer");
@@ -105,7 +105,7 @@ test("two tabs of one browser: an edit made in either reaches Job Hound, whichev
   assert.equal((await jobRow(s, job.id)).payload.notes, "typed in tab A", "the edit reached Job Hound");
   assert.equal((await settingRow(s, "weights")).payload.weights.comp, 1);
   assert.deepEqual(A.st.getDirty(), { jobs: {}, weights: false, presets: false });
-  assert.equal(A.chip.textContent, "✓ Saved");
+  assert.equal(A.chip.textContent, "Saved");
   B.win.releaseStorageEvents();
   await until(() => B.st.getJob(job.id).notes === "typed in tab A" && B.st.state.weights.comp === 1, "tab B to take tab A's copy");
 
@@ -121,17 +121,50 @@ test("two tabs of one browser: an edit made in either reaches Job Hound, whichev
   assert.equal((await settingRow(s, "apply_prefs")).payload.browser, "msedge");
   assert.deepEqual(B.st.getDirty(), { jobs: {}, weights: false, presets: false });
   assert.equal(B.kv.kvHasDirty(), false);
-  assert.equal(B.chip.textContent, "✓ Saved");
+  assert.equal(B.chip.textContent, "Saved");
 });
 
-test("weights, weight presets and the six kv rows each make the round trip", async t => {
+test("two windows logging on one person at once both keep their entry; a delete then reaches both", async t => {
+  const s = await startServer();
+  t.after(() => s.cleanup().finally(closeWindows));
+  const A = await appWindow("ppA");
+  const B = await appWindow("ppB");
+  t.after(() => { A.sync.stopSync(); B.sync.stopSync(); });
+  const p = A.kv.putPerson(null, { name: "Dana Reyes", company: "Acme" });
+  await A.sync.flush();
+  await until(() => B.kv.getPerson(p.id), "the person to reach the second window");
+  A.kv.logPerson(p.id, { dir: "out", text: "from A" });
+  B.kv.logPerson(p.id, { dir: "in", text: "from B" });
+  // Both save at once, each from its edit's own timer, which is then used up.
+  assert.equal(appTimers.run({ file: "sync.js", window: "ppA" }) + appTimers.run({ file: "sync.js", window: "ppB" }), 2);
+  await sleep(150);
+  const both = w => w.kv.getPerson(p.id)?.log.map(e => e.text).sort().join() === "from A,from B";
+  // The two saves may cross, so that the second replaces the first. Whichever
+  // window sees its entry missing queues another save by itself.
+  const puts = () => [A, B].flatMap(w => w.win.requests).filter(r => r.method === "PUT").length;
+  for (let round = 0, was = -1; round < 10 && was !== puts(); round++) {
+    was = puts();
+    await sleep(80);
+    await appTimers.run({ file: "sync.js" });
+    await sleep(80);
+  }
+  assert.ok(both(A) && both(B), "both windows hold both entries");
+  assert.equal((await settingRow(s, "people")).payload.items[p.id].log.length, 2, "and so does Job Hound");
+  assert.ok(!A.kv.kvHasDirty() && !B.kv.kvHasDirty(), "nothing is left waiting to be saved");
+  B.kv.removePerson(p.id);
+  await B.sync.flush();
+  await until(() => !A.kv.getPerson(p.id), "the delete to reach the first window");
+  assert.deepEqual(Object.keys((await settingRow(s, "people")).payload.items[p.id]).sort(), ["deleted", "id", "updatedAt"]);
+});
+
+test("weights, weight presets and the seven kv rows each make the round trip", async t => {
   const s = await startServer();
   t.after(() => s.cleanup().finally(closeWindows));
   const A = await appWindow("setA");
   const B = await appWindow("setB");
   t.after(() => { A.sync.stopSync(); B.sync.stopSync(); });
 
-  assert.deepEqual([...A.kv.KV_KEYS].sort(), ["applicant", "applications", "apply_prefs", "engagement", "lookups", "skill_facts"]);
+  assert.deepEqual([...A.kv.KV_KEYS].sort(), ["applicant", "applications", "apply_prefs", "engagement", "lookups", "people", "signals", "skill_facts", "suggestions"]);
 
   A.st.setWeights({ comp: 3, schools: 10 });
   A.st.savePreset("Family first");
@@ -139,6 +172,7 @@ test("weights, weight presets and the six kv rows each make the round trip", asy
   A.kv.kvUpdate("engagement", v => ({ since: "2026-12-01", devices: { ...v.devices, [A.kv.DEVICE_ID]: { "job-1": { opens: 2, last: "2026-12-10" } } } }));
   A.kv.putLookup("job-2", { url: "https://jobs.example.com/acme/2", state: "queued" });
   A.kv.addFacts([{ topic: "Python", answer: "yes", detail: "daily, five years" }]);
+  const dana = A.kv.putPerson(null, { name: "Dana Reyes", company: "Acme" });
   A.kv.setPrefs({ browser: "msedge", lowFitThreshold: 4 });
   A.kv.setApplicant({ name: "A. Tester", email: "tester@example.com" });
   await A.sync.flush();
@@ -164,6 +198,7 @@ test("weights, weight presets and the six kv rows each make the round trip", asy
     && B.kv.kvGet("engagement").devices?.[A.kv.DEVICE_ID]?.["job-1"]?.opens === 2
     && B.kv.getLookup("job-2")?.state === "queued"
     && B.kv.allFacts().some(f => f.topic === "Python")
+    && B.kv.getPerson(dana.id)?.name === "Dana Reyes"
     && B.kv.getPrefs().browser === "msedge"
     && B.kv.getApplicant().name === "A. Tester", "every row to reach the second window");
   assert.equal(B.kv.kvHasDirty(), false, "what arrived is not pushed back");
@@ -222,7 +257,7 @@ test("a change made here after another device saved with its clock ahead still w
   assert.equal(A.kv.getApplicant().name, "Edited here");
   assert.deepEqual(A.st.getDirty(), { jobs: {}, weights: false, presets: false });
   assert.equal(A.kv.kvHasDirty(), false);
-  assert.equal(A.chip.textContent, "✓ Saved");
+  assert.equal(A.chip.textContent, "Saved");
 });
 
 test("updateSetting does not overwrite what the server wrote between its read and its write", async t => {

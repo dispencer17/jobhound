@@ -203,7 +203,7 @@ async function startNext(queued) {
     if (other) { await handOver(other, true); return; }
 
     const src = await sourceFiles();
-    if (!src.resume) throw new Error("No resume uploaded yet. Add one in ⚙ Agent → Resume & CV (a .docx is best — tailoring edits it in place).");
+    if (!src.resume) throw new Error("No resume uploaded yet. Add one in Agent → Documents (a .docx is best: tailoring edits it in place).");
     // Documents go by reference: Job Hound reads them from its own documents folder.
     const original = name => ({ path: docPath(src.files.find(f => f.name === name)?.path || name), name });
     const stored = f => ({ path: docPath(f.path), name: f.name });

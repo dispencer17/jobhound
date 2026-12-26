@@ -274,7 +274,30 @@ describe("what the Codex driver must get right", () => {
     const found = CodexDriver.locate({}, { env: { PATH: "", LOCALAPPDATA: local }, platform: "win32", baseDirs: [] });
     assert.equal(found.path, join(newest, "codex.exe"));
     assert.equal(found.source, "extra");
-    assert.match(CodexDriver.installHint, /desktop app/i);
+  });
+
+  it("the folder Codex's own installer uses is searched before npm's", { skip: process.platform !== "win32" && "Windows only" }, () => {
+    const local = join(tmpRoot, "InstallerAppData");
+    const bin = join(local, "Programs", "OpenAI", "Codex", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "codex.exe"), "");
+    const saved = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = local;
+    try {
+      assert.equal(CodexDriver.locate({}, { env: { PATH: "", LOCALAPPDATA: local } }).path, join(bin, "codex.exe"));
+    } finally {
+      if (saved === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = saved;
+    }
+  });
+
+  it("says how to install it and how to sign in, for a host to run", () => {
+    assert.deepEqual(CodexDriver.installer.win32, {
+      url: "https://chatgpt.com/codex/install.ps1", from: "chatgpt.com", env: { CODEX_NON_INTERACTIVE: "1" }
+    });
+    assert.equal(CodexDriver.signInTakesCode, false);
+    if (process.platform === "win32") assert.match(CodexDriver.installHint, /irm https:\/\/chatgpt\.com\/codex\/install\.ps1 \| iex/);
+    assert.deepEqual(CodexDriver.inspect({ binaryPath: process.execPath }).loginCommand, { command: process.execPath, args: ["login"] });
+    assert.equal(CodexDriver.inspect({ binaryPath: join(tmpRoot, "nope", "codex.exe") }).loginCommand, null);
   });
 
   it("a wrong custom path is reported by inspect(), not swapped for another install", () => {

@@ -5,7 +5,7 @@
 // answers a paired phone and, on the computer it runs on, a window or browser
 // it opened itself.
 import { loadState } from "./state.js";
-import { renderWeights, renderAll, renderKPIs } from "./render.js";
+import { renderWeights, renderAll, renderKPIs, showPeople, showSignals } from "./render.js";
 import { renderReview } from "./review.js";
 import { initEvents } from "./events.js";
 import { initSync } from "./sync.js";
@@ -13,19 +13,27 @@ import { initAgentWork } from "./apply.js";
 import { initLookups } from "./addrole.js";
 import { initEngagement } from "./engage.js";
 import { initAgentUI, refreshAgentViews, noticeWaiting } from "./applyui.js";
+import { initPeople } from "./peopleui.js";
+import { initWayIn } from "./wayin.js";
+import { initSignals } from "./signals.js";
 import { on } from "./util.js";
-import { versionLine, footLine } from "./version.js";
+import { versionLine, footLine, APP_NOTE } from "./version.js";
+import { watchForUpdate } from "./update.js";
 
 // The same lines index.html carries; render.js puts the server's own version
 // in the header once it answers.
 document.getElementById("verline").textContent = versionLine();
 document.getElementById("verfoot").textContent = footLine();
+document.getElementById("verfoot").title = APP_NOTE;
 
 loadState();
 renderWeights();
 renderAll();
 initEvents();
 initAgentUI();
+initPeople();
+initWayIn();
+initSignals();
 
 // Agent work (tailoring, applying): records change as tasks progress — repaint
 // just the pieces that show them, never the whole list (a full re-render would
@@ -37,6 +45,10 @@ on("kv-change", e => {
   renderKPIs();
   noticeWaiting();
 });
+on("kv-change", e => { if (["people", "suggestions"].includes(e.detail)) showPeople(); });
+on("way-in", () => showPeople());
+on("kv-change", e => { if (e.detail === "signals") showSignals(); });
+on("signals", () => showSignals());
 on("agent-progress", e => refreshAgentViews(e.detail));
 
 on("remote-change", () => {
@@ -65,21 +77,33 @@ initEngagement();
 noticeWaiting();
 
 // ---------- service worker + updates ----------
+// Updates must actually reach people. On every page, update.js offers the
+// Refresh notice once Job Hound serves a newer app than this page's. It only
+// offers: the button reloads. (Its first question goes out with the live
+// feed, which cannot open before this module has run to its end.)
+//
 // A service worker exists only on a secure page: https, or http://localhost
-// and http://127.0.0.1 on the computer itself. A phone on a plain http
-// address simply runs without one (no offline copy, no "updated" toast);
-// nothing else in the app depends on it.
-// Updates must actually reach people. The worker serves the newest files
-// whenever Job Hound can be reached (sw.js) and a new worker takes over as
-// soon as it installs. This page then reloads itself the moment it isn't in
-// the way (in the background, or right away if no dialog is open) and
-// otherwise shows a "Refresh" toast. An installed app can stay open for days,
-// so the check for a new version also runs whenever it comes back to the
+// and http://127.0.0.1 on the computer itself. A phone or another computer on
+// a plain http address simply runs without one (no offline copy, no reload by
+// itself); nothing else in the app depends on it. The worker serves the
+// newest files whenever Job Hound can be reached (sw.js) and a new worker
+// takes over as soon as it installs. This page then reloads itself the moment
+// it isn't in the way (in the background, or right away if no dialog is open)
+// and otherwise shows the same notice. An installed app can stay open for
+// days, so the check for a new worker also runs whenever it comes back to the
 // foreground.
+let reloading = false;
+const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
+const showUpdated = () => {
+  document.getElementById("updatemsg").textContent = "Job Hound was updated.";
+  document.getElementById("updatetoast").classList.add("show");
+};
+document.getElementById("updatebtn").addEventListener("click", reload);
+watchForUpdate({ show: showUpdated });
+
 if (window.isSecureContext && "serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
-  let reloading = false, pending = false;
-  const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
+  let pending = false;
   const busy = () => !!document.querySelector(".overlay.open, input:focus, textarea:focus, select:focus");
 
   navigator.serviceWorker.register("sw.js").then(reg => {
@@ -91,9 +115,7 @@ if (window.isSecureContext && "serviceWorker" in navigator) {
     if (!hadController) return;             // first install: this page is already current
     if (document.hidden || !busy()) return reload();
     pending = true;
-    document.getElementById("updatemsg").textContent = "Job Hound was updated.";
-    document.getElementById("updatetoast").classList.add("show");
+    showUpdated();
   });
-  document.getElementById("updatebtn").addEventListener("click", reload);
   document.addEventListener("visibilitychange", () => { if (pending && document.hidden) reload(); });
 }

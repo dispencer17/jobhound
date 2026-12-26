@@ -1,5 +1,8 @@
-// "Phone access" — the Agent panel section that opens Job Hound to the user's
-// own phone, pairs a phone, and lists the paired ones.
+// "Phones and other computers" — the Agent panel section that opens Job Hound
+// to the user's own other devices, pairs one, and lists the paired ones. In
+// this code, in the routes and in the comments a paired device is mostly "a
+// phone": it was one for a long time, and nothing here treats a computer
+// differently, except that the pairing box says where to type the code there.
 //
 //   GET    /api/remote        → { enabled, bind, addresses:[{kind,address,url}], listening:[address], message, paired }
 //   PUT    /api/remote        { enabled, bind }  → the same shape      (only on the computer)
@@ -8,27 +11,31 @@
 //   DELETE /api/devices/:id   → { revoked, id }   (a phone may remove only itself)
 //
 // phoneSection() → { html, wire(rootEl) }. On the computer it shows the
-// switch, the network choice, the addresses and "Pair a phone"; on a phone
+// switch, the network choice, the addresses and "Pair a device"; on a phone
 // one sentence says those are changed on the computer. Both list the paired
 // devices. The HTML and the request bodies come from plain functions (tested
 // in Node without a DOM); wire() only attaches listeners and timers, and its
 // timers stop once the panel has left the page. Nothing runs at import time.
 import { api, onThisComputer, connectionState, NOT_LET_IN_HERE } from "./api.js";
-import { esc, bus } from "./util.js";
+import { esc, bus, copyText, COPY_UNAVAILABLE } from "./util.js";
 
 const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const arr = v => (Array.isArray(v) ? v : []);
 const text = v => (typeof v === "string" ? v.trim() : "");
 const errText = err => text(err?.message) || String(err || "Something went wrong.");
 
-export const LEAD_COMPUTER = "Open Job Hound on your phone. Tailscale is a free app that connects your own devices privately; " +
-  "install it on this computer and on the phone, sign in to both with the same account, then switch this on.";
-export const LEAD_PHONE = "The phones that can open Job Hound from your computer.";
-export const PHONE_ONLY = "Phone access is switched on and off, and new phones are paired, on the computer Job Hound runs on.";
-export const LAN_WARNING = "Not encrypted: anyone else on the same Wi-Fi network could read what passes between your phone " +
+const NAME = "Phones and other computers";
+const ACCESS = "Access from phones and other computers";
+export const LEAD_COMPUTER = "Open this Job Hound on your phone or on another computer. Tailscale is a free app that connects your own devices privately: " +
+  "install it on this computer and on the other device, sign in to both with the same account, then switch this on.";
+export const LEAD_PHONE = "The devices that can open this Job Hound.";
+export const PHONE_ONLY = "This is switched on and off, and new devices are paired, on the computer Job Hound runs on.";
+export const KEEP_ON = "This computer must be on, awake and running Job Hound. “Start when I sign in”, in the menu of Job Hound's icon by the clock, starts it for you.";
+export const ALLOW_NETWORK = "Windows may ask once whether to allow Job Hound on the network. Allow it.";
+export const LAN_WARNING = "Not encrypted: anyone else on the same Wi-Fi network could read what passes between the other device " +
   "and Job Hound, your resume included. Use it only on a network you trust, such as your home Wi-Fi.";
 
-/** The two ways a phone can reach the computer, as the user picks them. */
+/** The two ways another device can reach the computer, as the user picks them. */
 export const BINDS = Object.freeze([
   Object.freeze({ value: "tailscale", label: "Tailscale (recommended)", hint: "Private and encrypted. Only your own devices, signed in to your Tailscale account, can reach Job Hound." }),
   Object.freeze({ value: "lan", label: "This Wi-Fi network", hint: LAN_WARNING })
@@ -45,6 +52,12 @@ export function remoteBody(enabled, bind) {
 export function phoneAddresses(remote) {
   const listening = new Set(arr(remote?.listening).map(String));
   return arr(remote?.addresses).filter(a => isObj(a) && text(a.url) && listening.has(String(a.address)));
+}
+
+/** A pairing link's address as the desktop program's Address box takes it:
+ *  host:port, always with the port. "" when the link is not one the server makes. */
+export function plainAddress(url) {
+  return /^http:\/\/([\w.-]+:\d{1,5})(?=[/?#]|$)/.exec(String(url ?? ""))?.[1] || "";
 }
 
 /** "data:image/svg+xml,…" for an <img>, or "" when it is not an SVG. The
@@ -103,7 +116,7 @@ function msgHTML(msg, id = "") {
   return `<span class="pvmsg ${esc(msg.kind || "")}"${id ? ` id="${esc(id)}"` : ""} role="status">${esc(msg.text)}</span>`;
 }
 
-/** The switch, the network choice, the addresses and "Pair a phone" (the computer only). */
+/** The switch, the network choice, the addresses and "Pair a device" (the computer only). */
 export function remoteControlsHTML(remote, { msg = null, pairing = false, pending = null } = {}) {
   const on = remote?.enabled === true;
   const bind = bindOf(remote);
@@ -118,45 +131,67 @@ export function remoteControlsHTML(remote, { msg = null, pairing = false, pendin
       <span><b>${esc(b.label)}</b><span class="phbindhint${b.value === "lan" ? " warn" : ""}">${esc(b.hint)}</span></span>
     </label>`).join("");
   const list = addrs.length
-    ? `<div class="phaddrs"><div class="pvlead">Your phone can open Job Hound at:</div>
+    ? `<div class="phaddrs"><div class="pvlead">Your other devices can open Job Hound at:</div>
         <ul class="phaddr">${addrs.map(a => `<li><code>${esc(a.url)}</code> <span class="pvnote">${a.kind === "tailscale" ? "through Tailscale" : "on this Wi-Fi"}</span></li>`).join("")}</ul></div>`
     : "";
   let pairRow;
-  if (!on) pairRow = `<span class="pvnote">Switch phone access on to pair a phone.</span>`;
-  else if (!addrs.length) pairRow = message ? "" : `<span class="pvnote">Phone access is on, but no address is ready for a phone yet.</span>`;
-  else pairRow = pairing ? "" : `<button class="btn" id="ph-pair" data-ph="pair">Pair a phone</button>`;
+  if (!on) pairRow = `<span class="pvnote">Switch this on to pair a device.</span>`;
+  else if (!addrs.length) pairRow = message ? "" : `<span class="pvnote">This is switched on, but no address is ready yet.</span>`;
+  else pairRow = pairing ? "" : `<button class="btn" id="ph-pair" data-ph="pair">Pair a device</button>`;
   return `<div class="agtoggle">
-      <div><div class="phstate">Phone access is ${on ? '<span class="good">ON</span>' : '<span class="bad">OFF</span>'}</div></div>
-      <label class="switch" title="${switchOn ? "Switch phone access off" : "Switch phone access on"}"><input type="checkbox" id="ph-enabled" data-ph="enabled" aria-label="Phone access"${switchOn ? " checked" : ""}><span class="track"></span></label>
+      <div><div class="phstate">${ACCESS} is ${on ? '<span class="good">ON</span>' : '<span class="bad">OFF</span>'}</div></div>
+      <label class="switch" title="${switchOn ? "Switch this off" : "Switch this on"}"><input type="checkbox" id="ph-enabled" data-ph="enabled" aria-label="${ACCESS}"${switchOn ? " checked" : ""}><span class="track"></span></label>
     </div>
     ${msgHTML(msg, "ph-remote-msg")}
-    <fieldset class="phbinds"><legend>How the phone reaches this computer</legend>${radios}</fieldset>
-    ${on && bind === "lan" ? `<p class="agwarn"><b>Not encrypted.</b> Anyone on this Wi-Fi network could read what passes between your phone and Job Hound. Switch to Tailscale when you can.</p>` : ""}
+    <div class="pvnote">${esc(KEEP_ON)}</div>
+    <div class="pvnote">${esc(ALLOW_NETWORK)}</div>
+    <fieldset class="phbinds"><legend>How other devices reach this computer</legend>${radios}</fieldset>
+    ${on && bind === "lan" ? `<p class="agwarn"><b>Not encrypted.</b> Anyone on this Wi-Fi network could read what passes between the other device and Job Hound. Switch to Tailscale when you can.</p>` : ""}
     ${on && message ? `<div class="agnote warn phmessage">${esc(message)}</div>` : ""}
     ${list}
     ${pairRow ? `<div class="agrow">${pairRow}</div>` : ""}`;
 }
 
-/** The pairing code, its QR picture and how long it works; or that it ran out. */
+// The two things to type on another computer: the program's own page there
+// has the same two boxes. Each is a field, so it can also be selected.
+const COPIES = Object.freeze([
+  Object.freeze({ id: "addr", field: "ph-addr", label: "Address", what: "the address" }),
+  Object.freeze({ id: "code", field: "ph-codebox", label: "Code", what: "the code" })
+]);
+const copyLabel = done => (done ? "Copied" : "Copy");
+const copyName = (c, done) => (done ? `Copied ${c.what}` : `Copy ${c.what}`);
+
+function computerHTML(pair, address) {
+  const values = { addr: address, code: formatCode(pair.code) };
+  const rows = COPIES.map(c => `<div class="phcopy"><label for="${c.field}">${c.label}</label><input class="edit" id="${c.field}" readonly value="${esc(values[c.id])}"><button class="btn tiny" type="button" id="ph-copy-${c.id}" data-ph="copy" data-id="${c.id}" aria-label="${copyName(c, pair.copied === c.id)}">${copyLabel(pair.copied === c.id)}</button></div>`).join("");
+  return `<div class="phother"><div class="pvh">On another computer</div>
+      <div class="pvlead">In Job Hound there, choose “I already use Job Hound on another computer” in the first set-up, or “Connect to another computer…” in the menu of its icon by the clock. Then type these:</div>
+      ${rows}
+      <span class="pvmsg warn" id="ph-copynote" role="status">${esc(pair.copyNote || "")}</span></div>`;
+}
+
+/** The pairing code, its QR picture, what to type on another computer, and how long it works; or that it ran out. */
 export function pairingHTML(pair, nowMs = Date.now()) {
   if (!isObj(pair)) return "";
   const close = `<button class="btn tiny ghost" data-ph="pair-close">Close</button>`;
   if (msLeft(pair.expiresAt, nowMs) <= 0) {
     return `<div class="phpair" id="ph-pairbox">
-        <div class="pvgone" id="ph-expiry">This code has expired. Make a new one to pair a phone.</div>
+        <div class="pvgone" id="ph-expiry">This code has expired. Make a new one to pair a device.</div>
         <div class="agrow"><button class="btn tiny" data-ph="pair">New code</button>${close}</div>
       </div>`;
   }
   const src = qrSrc(pair.qrSvg);
   const url = text(arr(pair.urls)[0]);
   const page = url.replace(/[?#].*$/, "");
+  const address = plainAddress(url);
   const steps = src && page
     ? `Scan this with your phone's camera, or open <code>${esc(page)}</code> on the phone, then enter the code.`
     : page
       ? `On your phone, open <code>${esc(page)}</code> and enter this code.`
-      : "Enter this code on the pairing page on your phone.";
+      : "Enter this code on the pairing page on the other device.";
   return `<div class="phpair" id="ph-pairbox">
       ${text(pair.message) ? `<p class="agwarn">${esc(pair.message)}</p>` : ""}
+      ${address ? `<div class="pvh">On a phone</div>` : ""}
       <div class="pvlead">${steps}</div>
       <div class="phpairgrid">
         ${src ? `<img class="phqr" src="${esc(src)}" alt="QR code that opens the pairing page on your phone" width="176" height="176">` : ""}
@@ -165,6 +200,7 @@ export function pairingHTML(pair, nowMs = Date.now()) {
           <div class="pvnote" id="ph-expiry">${esc(expiryText(pair.expiresAt, nowMs))}</div>
         </div>
       </div>
+      ${address ? computerHTML(pair, address) : ""}
       <div class="agrow">${close}</div>
     </div>`;
 }
@@ -172,10 +208,10 @@ export function pairingHTML(pair, nowMs = Date.now()) {
 /** The paired devices. On a phone only its own row can be removed. */
 export function devicesHTML(devices, { onComputer = false, current = null, confirming = null, removing = null, nowMs = Date.now() } = {}) {
   const list = arr(devices).filter(isObj);
-  if (!list.length) return `<span class="pvnote">${onComputer ? "No phones are paired yet." : "No devices are paired."}</span>`;
+  if (!list.length) return `<span class="pvnote">${onComputer ? "No devices are paired yet." : "No devices are paired."}</span>`;
   const rows = list.map(d => {
     const id = String(d.id ?? "");
-    const name = text(d.name) || "Phone";
+    const name = text(d.name) || "Device";
     const mine = !onComputer && current != null && id === String(current);
     const canRemove = onComputer || mine;
     let action = "";
@@ -184,15 +220,15 @@ export function devicesHTML(devices, { onComputer = false, current = null, confi
       action = `<span class="fmeta">${mine ? "Unpairing…" : "Removing…"}</span>`;
     } else if (canRemove && confirming === id) {
       action = `<span class="phconfirm">${mine
-        ? "Unpair this phone? You'll need a new code from the computer to use Job Hound here again, and this phone forgets the copy of Job Hound it keeps."
+        ? "Unpair this device? You'll need a new code from the computer Job Hound runs on to use it here again, and this device forgets the copy of Job Hound it keeps."
         : `Remove ${esc(name)}? It will need a new code to connect again.`}
         <button class="btn tiny danger" data-ph="remove-yes" data-id="${esc(id)}">${mine ? "Unpair" : "Remove"}</button>
         <button class="btn tiny ghost" data-ph="remove-no">Keep</button></span>`;
     } else if (canRemove) {
-      action = `<button class="btn tiny ghost danger" data-ph="remove" data-id="${esc(id)}">${mine ? "Unpair this phone" : "Remove"}</button>`;
+      action = `<button class="btn tiny ghost danger" data-ph="remove" data-id="${esc(id)}">${mine ? "Unpair this device" : "Remove"}</button>`;
     }
     return `<div class="filerow phdev">
-        <span class="fn">${esc(name)}${mine ? ' <span class="pill">this phone</span>' : ""}</span>
+        <span class="fn">${esc(name)}${mine ? ' <span class="pill">this device</span>' : ""}</span>
         <span class="fmeta">${esc(lastSeenText(d, nowMs))}</span>
         ${action}
       </div>`;
@@ -204,7 +240,7 @@ export function devicesHTML(devices, { onComputer = false, current = null, confi
 export function phoneBodyHTML(state, nowMs = Date.now()) {
   if (!state.loaded) return `<span class="pvmsg">Loading…</span>`;
   if (state.unpairedSelf) {
-    return `<div class="agnote warn">This phone is no longer paired, and is forgetting what it kept of Job Hound. To use Job Hound here again, pair it from the computer Job Hound runs on.</div>`;
+    return `<div class="agnote warn">This device is no longer paired, and is forgetting what it kept of Job Hound. To use Job Hound here again, pair it from the computer Job Hound runs on.</div>`;
   }
   // A window on the computer that Job Hound no longer lets in: not a phone,
   // and nothing here can be read until it is let in again.
@@ -213,7 +249,7 @@ export function phoneBodyHTML(state, nowMs = Date.now()) {
   if (state.onComputer) {
     top = state.remote
       ? remoteControlsHTML(state.remote, { msg: state.remoteMsg, pairing: !!state.pair || !!state.startingPair, pending: state.pending })
-      : `<div class="agnote bad"><b>Couldn't load phone access.</b> ${esc(state.remoteError || "")}</div>`;
+      : `<div class="agnote bad"><b>Couldn't load this section.</b> ${esc(state.remoteError || "")}</div>`;
     top += msgHTML(state.pairMsg, "ph-pair-msg");
     top += `<div id="ph-pair-slot">${pairingHTML(state.pair, nowMs)}</div>`;
   } else {
@@ -224,7 +260,7 @@ export function phoneBodyHTML(state, nowMs = Date.now()) {
     : devicesHTML(state.devices, { onComputer: state.onComputer, current: state.current, confirming: state.confirming, removing: state.removing, nowMs });
   return `${top}
     <div class="phdevices">
-      <div class="pvh">Paired ${state.onComputer ? "phones" : "devices"}</div>
+      <div class="pvh">Paired devices</div>
       ${msgHTML(state.deviceMsg, "ph-device-msg")}
       ${devices}
     </div>`;
@@ -302,7 +338,7 @@ export function createPhoneModel({ request = api, isComputer = onThisComputer, i
     try {
       state.remote = await request("/api/remote", { method: "PUT", body });
       remoteChanges += 1;
-      state.remoteMsg = { text: "✓ Saved", kind: "good" };
+      state.remoteMsg = { text: "Saved", kind: "good" };
       return true;
     } catch (err) {
       state.remoteMsg = { text: errText(err), kind: "bad" };
@@ -351,9 +387,9 @@ export function createPhoneModel({ request = api, isComputer = onThisComputer, i
     if (ok && state.pair) {
       const fresh = state.devices.find(d => !state.pair.known.includes(String(d.id)));
       if (fresh) {
-        state.justPaired = text(fresh.name) || "Phone";
+        state.justPaired = text(fresh.name) || "Device";
         state.pair = null;
-        state.deviceMsg = { text: `✓ ${state.justPaired} is paired.`, kind: "good" };
+        state.deviceMsg = { text: `${state.justPaired} is paired.`, kind: "good" };
       }
     }
     return ok;
@@ -368,7 +404,7 @@ export function createPhoneModel({ request = api, isComputer = onThisComputer, i
       state.confirming = null;
       if (mine) { state.unpairedSelf = true; return true; }
       state.devices = state.devices.filter(d => String(d.id) !== String(id));
-      state.deviceMsg = { text: "✓ Removed", kind: "good" };
+      state.deviceMsg = { text: "Removed", kind: "good" };
       await loadDevices();
       return true;
     } catch (err) {
@@ -421,8 +457,8 @@ export async function forgetThisBrowser({
 // ---------- the section ----------
 
 const SECTION_HTML = `<div class="agsection phsection" id="ph-section">
-    <h3>Phone access</h3>
-    <div class="pvlead" id="ph-lead">Use Job Hound on your phone as well as on your computer.</div>
+    <h3>${NAME}</h3>
+    <div class="pvlead" id="ph-lead">Use this Job Hound on your phone or on another computer too.</div>
     <div id="ph-body"><span class="pvmsg">Loading…</span></div>
   </div>`;
 
@@ -475,7 +511,7 @@ const wired = new WeakMap();
 export function wirePhone(rootEl, {
   request = api, isComputer = onThisComputer, isLocked = () => connectionState() === "locked", now = () => Date.now(),
   timers = { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: id => clearInterval(id) },
-  doc = globalThis.document, events = bus, forget = forgetThisBrowser
+  doc = globalThis.document, events = bus, forget = forgetThisBrowser, copy = copyText
 } = {}) {
   const section = rootEl?.querySelector?.("#ph-section");
   if (!section) return null;
@@ -491,7 +527,7 @@ export function wirePhone(rootEl, {
   // again now rather than at the next 30-second look.
   const onRemoteSetting = () => {
     if (!state.loaded) return;               // the first load is on its way and will show it
-    refresh().catch(err => { console.warn("Phone access:", err); });
+    refresh().catch(err => { console.warn(`${NAME}:`, err); });
   };
   events?.addEventListener?.("remote-setting", onRemoteSetting);
 
@@ -547,9 +583,30 @@ export function wirePhone(rootEl, {
     if (!state.confirming) render();
   }
 
+  // Copy the address or the code. The buttons and the note change in place:
+  // drawing the section again would take away the selection that is left for
+  // the user to copy by hand when the browser won't.
+  async function copyFrom(id) {
+    const pair = state.pair;
+    const field = find(`#${COPIES.find(c => c.id === id)?.field}`);
+    if (!pair || !field) return;
+    const done = await copy(field.value, { field });
+    if (state.pair !== pair) return;               // closed, used, or a new code meanwhile
+    pair.copied = done ? id : "";                  // the clipboard holds the last one only
+    pair.copyNote = done ? "" : COPY_UNAVAILABLE;
+    for (const c of COPIES) {
+      const btn = find(`#ph-copy-${c.id}`);
+      if (!btn) continue;
+      btn.textContent = copyLabel(pair.copied === c.id);
+      btn.setAttribute?.("aria-label", copyName(c, pair.copied === c.id));
+    }
+    const note = find("#ph-copynote");
+    if (note) note.textContent = pair.copyNote;
+  }
+
   // Changes run one after another, each from what is saved by then.
   let queue = Promise.resolve();
-  const serial = fn => (queue = queue.then(fn, fn).catch(err => { console.warn("Phone access:", err); }));
+  const serial = fn => (queue = queue.then(fn, fn).catch(err => { console.warn(`${NAME}:`, err); }));
 
   section.addEventListener("change", e => {
     const t = e.target;
@@ -592,6 +649,8 @@ export function wirePhone(rootEl, {
         await model.startPairing();
         render();
       });
+    } else if (kind === "copy") {
+      copyFrom(String(t.dataset.id ?? "")).catch(err => { console.warn(`${NAME}:`, err); });
     } else if (kind === "pair-close") {
       model.closePairing();
       render();

@@ -69,7 +69,7 @@ test("Copy uses the clipboard where the browser offers it", async () => {
   const { btn, note } = await clickCopy();
   assert.equal(written.length, 1);
   assert.match(written[0], /Research this posting/);
-  assert.equal(btn.textContent, "✓ Copied");
+  assert.equal(btn.textContent, "Copied");
   assert.equal(note.textContent, "");
 });
 
@@ -79,14 +79,14 @@ test("with no clipboard (a plain http address) it selects the text and uses the 
   const { btn, field } = await clickCopy();
   assert.equal(document.copies, 1);
   assert.ok(field.selected, "the text was not selected");
-  assert.equal(btn.textContent, "✓ Copied");
+  assert.equal(btn.textContent, "Copied");
 });
 
 test("when nothing can copy, it says so in plain words and leaves the text selected", async () => {
   setNavigator({});
   document.copyResult = false;
   const { btn, note, field } = await clickCopy();
-  assert.notEqual(btn.textContent, "✓ Copied");
+  assert.notEqual(btn.textContent, "Copied");
   assert.equal(note.textContent, COPY_UNAVAILABLE);
   assert.ok(field.selected);
   assert.match(COPY_UNAVAILABLE, /copy it yourself/);
@@ -99,7 +99,7 @@ test("a copy that works after one that didn't takes the 'can't copy' sentence aw
   assert.equal(note.textContent, COPY_UNAVAILABLE);
   document.copyResult = true;                       // say the user tries again and it works
   await btn.listeners.click({ target: btn, currentTarget: btn });
-  assert.equal(btn.textContent, "✓ Copied");
+  assert.equal(btn.textContent, "Copied");
   assert.equal(note.textContent, "", "the page says both 'Copied' and that it can't copy");
 });
 
@@ -158,8 +158,9 @@ test("help describes a local app: providers, phone access, no account, no bridge
   helpModal();
   const h = document.getElementById("modalbox").innerHTML;
   assert.match(h, /providers &amp; models/i);
-  assert.match(h, /Phone access/);
-  assert.match(h, /Pair a phone/);
+  assert.match(h, /<b>Phones and other computers<\/b>/);
+  assert.match(h, /<b>Pair a device<\/b>/);
+  assert.match(h, /On another computer[^<]*<b>Connect to another computer…<\/b>/, "how a second computer opens this one");
   assert.match(h, /runs on your own computer/);
   const stale = h.match(/\bbridge\b|\bnpm start\b|job-hound\/agent|\bsign(?:ed)?[\s-]*in\b|\bevery device|\bacross your devices/i);
   assert.equal(stale, null, `stale help text: ${stale && stale[0]}`);

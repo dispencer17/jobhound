@@ -12,11 +12,19 @@
 //!   and saves downloads. Closing it destroys it (the web view's memory
 //!   comes back) and the app stays in the tray. Its size and position are
 //!   remembered.
-//! - `shell-<n>`: the shell's own pages from its bundled files, "Starting
-//!   Job Hound…" and the problem page. Only these windows may call the three
-//!   problem-page commands (capabilities/shell-pages.json). A new one is
-//!   made for each page, so the problem's details can be handed over before
-//!   the page's own script runs, and labels are never reused.
+//! - `main` on a computer that opens another one's Job Hound (remote.rs):
+//!   that computer's page, http://<address>/. It has no capability either,
+//!   stays on that one origin, and gets no one-time link and no word of the
+//!   shell's (the script build_main puts in the server's own page). Which
+//!   of the two a window is for is fixed when it is made (Site): to change
+//!   it, the window is closed and a new one made.
+//! - `shell-<n>`: the shell's own pages from its bundled files: "Starting
+//!   Job Hound…", the problem page, the connect page and the page that says
+//!   the main computer cannot be reached. Only these windows may call the
+//!   shell's commands (capabilities/shell-pages.json), each page its own
+//!   (commands.rs). A new one is made for each page, so the problem's
+//!   details can be handed over before the page's own script runs, and
+//!   labels are never reused.
 //!
 //! Functions here change windows from a worker thread: Tauri carries the
 //! change over to the main thread and waits for it, so they must never run
@@ -27,23 +35,38 @@
 //! they are always run on the main thread (run_on_main_thread or a window
 //! event handler), never from a worker.
 //!
-//! No log line holds a one-time address: errors from sending the window or
-//! the browser somewhere are logged in fixed words.
+//! No log line holds a one-time address or a pairing code: errors from
+//! sending the window or the browser somewhere are logged in fixed words.
 
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
+use crate::connect::{self, Address, Code};
 use crate::nav::{self, Nav, NewWindow};
-use crate::shell::{notify, notify_as, Phase, Problem, Shell};
+use crate::shell::{notify, notify_as, Load, Msg, Phase, Problem, Shell};
+use crate::switch;
 
 pub const MAIN: &str = "main";
 const SHELL_PREFIX: &str = "shell-";
+
+pub const STARTING_PAGE: &str = "starting.html";
+pub const PROBLEM_PAGE: &str = "problem.html";
+pub const CONNECT_PAGE: &str = "connect.html";
+pub const UNREACHABLE_PAGE: &str = "unreachable.html";
+
+/// Tells the app's page that this program can open another computer's Job
+/// Hound, so that it shows the link to `/desktop/connect` (nav.rs). Put into
+/// a window for this computer's own server only, and it speaks only in the
+/// window's own page on that server's address: the window goes to no other
+/// port of 127.0.0.1.
+const DESKTOP_WORD: &str = "if (window.top === window && location.protocol === 'http:' && location.hostname === '127.0.0.1') { \
+    Object.defineProperty(window, '__JH_DESKTOP__', { value: Object.freeze({ connect: true }) }); }";
 
 /// What the window-state plugin remembers for the main window.
 pub fn state_flags() -> StateFlags {
@@ -74,8 +97,58 @@ fn bring_forward(w: &WebviewWindow) {
     let _ = w.set_focus();
 }
 
+/// Show a window that comes by itself while the user works in another
+/// program: it must not take the keys they are typing. Windows keeps their
+/// window in front as long as nothing forces it away, which set_focus does.
+/// It does let another through once nothing was typed for a while: then the
+/// place is given back at once.
+fn show_quietly(w: &WebviewWindow) {
+    #[cfg(windows)]
+    let before = front();
+    let _ = w.show();
+    #[cfg(windows)]
+    if !before.is_null() && w.hwnd().is_ok_and(|h| h.0 == front() && h.0 != before) {
+        // SAFETY: a plain Win32 call; a window that is gone meanwhile is refused.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(before) };
+    }
+}
+
+/// The window the user works in, any program's.
+#[cfg(windows)]
+fn front() -> windows_sys::Win32::Foundation::HWND {
+    // SAFETY: a plain Win32 call without arguments.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
+}
+
+/// Whether the user works in a window of this program's; None when none is
+/// up. A window that comes by itself takes the focus only from another of
+/// ours.
+pub fn in_front(app: &AppHandle) -> Option<bool> {
+    let ours: Vec<WebviewWindow> = app.webview_windows().into_values().collect();
+    if ours.is_empty() {
+        return None;
+    }
+    // The system's word: the one the window library keeps is about its own
+    // events, which come later.
+    #[cfg(windows)]
+    let one = ours.iter().any(|w| w.hwnd().is_ok_and(|h| h.0 == front()));
+    #[cfg(not(windows))]
+    let one = ours.iter().any(|w| w.is_focused().unwrap_or(false));
+    Some(one)
+}
+
 fn showing(w: &WebviewWindow, page: &str) -> bool {
-    w.url().is_ok_and(|u| u.path().ends_with(page))
+    w.state::<Shell>().shell_pages.lock().is_ok_and(|p| p.get(w.label()) == Some(&page))
+}
+
+fn shown(app: &AppHandle, page: &str) -> Option<WebviewWindow> {
+    shell_windows(app).into_iter().find(|w| showing(w, page))
+}
+
+/// The shell's windows that give way to another page. The connect page does
+/// not: the user is typing in it, and closes it or finishes there.
+fn passing_windows(app: &AppHandle) -> Vec<WebviewWindow> {
+    shell_windows(app).into_iter().filter(|w| !showing(w, CONNECT_PAGE)).collect()
 }
 
 /// The tray's "Open", a click on the tray icon, a second start: show what
@@ -98,7 +171,16 @@ fn show(app: &AppHandle) {
             Some(w) => bring_forward(&w),
             None => show_starting(app),
         },
-        Phase::Problem(p) => show_problem(app, &p),
+        Phase::Problem(p) => show_problem(app, &p, false),
+        // The window as it is, or whatever is up instead of it. Without
+        // either, remote.rs asks the other computer now and shows the app or
+        // why it cannot.
+        Phase::Remote(_) => {
+            if let Some(w) = main_window(app).or_else(|| shown(app, CONNECT_PAGE)).or_else(|| shown(app, UNREACHABLE_PAGE)) {
+                bring_forward(&w);
+            }
+            let _ = shell.to_supervisor.lock().map(|tx| tx.send(Msg::Show));
+        }
     }
 }
 
@@ -107,6 +189,10 @@ fn show(app: &AppHandle) {
 pub fn open_main(app: &AppHandle, port: u16) -> Result<(), String> {
     let shell = app.state::<Shell>();
     let _ui = shell.ui.lock().map_err(|_| "window lock poisoned".to_string())?;
+    if shell.remote_main().is_some() {
+        // Made for another computer's page: its rules would not let it go here.
+        close_main(app)?;
+    }
     let server = nav::server_url(port);
     // Before navigating: the window's rule must already allow the new address.
     shell.set_main_server(&server);
@@ -127,18 +213,9 @@ pub fn open_main(app: &AppHandle, port: u16) -> Result<(), String> {
             bring_forward(&w);
             Ok(())
         }
-        None => build_main(app, port).map(|w| {
-            // Size, position and maximised as last time (if that place is
-            // still on a screen), then shown: no jump from a default place.
-            // On the main thread: the plugin holds its own lock while it asks
-            // the window things, and the main thread takes that lock too.
-            let _ = app.run_on_main_thread(move || {
-                let _ = w.restore_state(state_flags());
-                bring_forward(&w);
-            });
-        }),
+        None => build_main(app, port).map(|w| place_and_show(app, w, true)),
     };
-    for w in shell_windows(app) {
+    for w in passing_windows(app) {
         let _ = w.destroy();
     }
     if result.is_ok() {
@@ -146,6 +223,174 @@ pub fn open_main(app: &AppHandle, port: u16) -> Result<(), String> {
         crate::updater::window_shown(app);
     }
     result
+}
+
+/// A new main window: size, position and maximised as last time (if that
+/// place is still on a screen), then shown: no jump from a default place. On
+/// the main thread: the plugin holds its own lock while it asks the window
+/// things, and the main thread takes that lock too. `focus`: the user is
+/// waiting for it (see show_quietly).
+fn place_and_show(app: &AppHandle, w: WebviewWindow, focus: bool) {
+    let _ = app.run_on_main_thread(move || {
+        let _ = w.restore_state(state_flags());
+        if focus {
+            bring_forward(&w);
+        } else {
+            show_quietly(&w);
+        }
+    });
+}
+
+/// Show another computer's Job Hound: a new main window on `address`, on its
+/// pairing page when there is a code. The pages it takes the place of go.
+/// Only right after connect::may_open. `focus`: see place_and_show.
+pub fn open_remote(app: &AppHandle, address: &Address, code: Option<&Code>, focus: bool) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    let _ui = shell.ui.lock().map_err(|_| "window lock poisoned".to_string())?;
+    close_main(app)?;
+    let n = shell.remote_windows.fetch_add(1, Ordering::SeqCst) + 1;
+    shell.set_remote_main(Some((n, Load::Loading(Instant::now()))));
+    match build_window(app, address.first_page(code), Site::Other { there: address.clone(), n }, focus) {
+        Ok(w) => place_and_show(app, w, focus),
+        Err(e) => {
+            shell.set_remote_main(None);
+            return Err(e);
+        }
+    }
+    for w in passing_windows(app) {
+        let _ = w.destroy();
+    }
+    crate::updater::window_shown(app);
+    Ok(())
+}
+
+/// How the main window's page from another computer is doing; None without
+/// such a window.
+pub fn remote_load(app: &AppHandle) -> Option<Load> {
+    main_window(app)?;
+    app.state::<Shell>().remote_main().map(|(_, load)| load)
+}
+
+/// Close the main window, its size and place saved first (while it can still
+/// be asked), and wait until it is gone: a window of the same name can be
+/// made only then. Off the main thread only.
+pub fn close_main(app: &AppHandle) -> Result<(), String> {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = main_window(&a) {
+            let _ = a.save_window_state(state_flags());
+            let _ = w.destroy();
+        }
+    });
+    let from = Instant::now();
+    while main_window(app).is_some() {
+        if from.elapsed() > Duration::from_secs(5) {
+            return Err("the window that was open did not close".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    app.state::<Shell>().set_remote_main(None);
+    Ok(())
+}
+
+/// Every window of the app's, before it opens this computer's own list.
+pub fn close_all(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let Ok(_ui) = shell.ui.lock() else { return };
+    if let Err(e) = close_main(app) {
+        shell.log(&e);
+    }
+    for w in shell_windows(app) {
+        let _ = w.destroy();
+    }
+}
+
+/// Whether a window is open that the user would miss after a restart to
+/// update. (Starting and problem pages of this computer's own server show
+/// themselves again.)
+pub fn any_open(app: &AppHandle) -> bool {
+    has_main(app) || (app.state::<Shell>().connected() && !shell_windows(app).is_empty())
+}
+
+pub fn connect_shown(app: &AppHandle) -> bool {
+    shown(app, CONNECT_PAGE).is_some()
+}
+
+pub fn unreachable_shown(app: &AppHandle) -> bool {
+    shown(app, UNREACHABLE_PAGE).is_some()
+}
+
+/// The page that says the main computer cannot be reached, unless it is up
+/// already or the user is just typing another address. `focus`: see
+/// place_and_show.
+pub fn show_unreachable(app: &AppHandle, focus: bool) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    let _ui = shell.ui.lock().map_err(|_| "window lock poisoned".to_string())?;
+    if connect_shown(app) || unreachable_shown(app) {
+        return Ok(());
+    }
+    let existing = passing_windows(app);
+    build_shell(app, UNREACHABLE_PAGE, None, (620.0, 460.0), focus)?;
+    for w in existing {
+        let _ = w.destroy();
+    }
+    Ok(())
+}
+
+/// The connect page, in front of whatever else is up; the page that says the
+/// main computer cannot be reached gives way to it.
+pub fn show_connect(app: &AppHandle) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    let _ui = shell.ui.lock().map_err(|_| "window lock poisoned".to_string())?;
+    if let Some(w) = shown(app, CONNECT_PAGE) {
+        bring_forward(&w);
+        return Ok(());
+    }
+    let page = shell.settings.lock().map(|s| switch::connect_page(s.connect())).map_err(|_| "the settings are not readable".to_string())?;
+    // serde_json's output is a valid JavaScript literal; the page shows it as text.
+    let script = format!("Object.defineProperty(window, '__JH_CONNECT__', {{ value: Object.freeze({page}) }});");
+    build_shell(app, CONNECT_PAGE, Some(script), (620.0, 500.0), true)?;
+    if let Some(w) = shown(app, UNREACHABLE_PAGE) {
+        let _ = w.destroy();
+    }
+    Ok(())
+}
+
+/// The tray's "Connect to another computer…", the walk-through's link, and
+/// "Change address". Safe to call on the main thread (the work moves off it).
+pub fn connect_requested(app: &AppHandle) {
+    let app = app.clone();
+    let _ = thread::Builder::new().name("show-connect".into()).spawn(move || {
+        if let Err(e) = show_connect(&app) {
+            app.state::<Shell>().log(&format!("could not show the connect page: {e}"));
+        }
+    });
+}
+
+pub fn close_connect(app: &AppHandle) {
+    for w in shell_windows(app).iter().filter(|w| showing(w, CONNECT_PAGE)) {
+        let _ = w.destroy();
+    }
+}
+
+/// Cancel on the connect page: it goes, and what Open shows comes. Safe to
+/// call on the main thread.
+pub fn connect_cancelled(app: &AppHandle) {
+    let app = app.clone();
+    let _ = thread::Builder::new().name("close-connect".into()).spawn(move || {
+        close_connect(&app);
+        show(&app);
+    });
+}
+
+/// The app's page asked for the connect page (`/desktop/connect`): as often
+/// as ticket_limit allows, so a page cannot keep pulling a window forward.
+fn connect_asked(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    if shell.ticket_limit.lock().is_ok_and(|mut l| l.allow(Instant::now()).is_ok()) {
+        shell.log("the app's page asked for the connect page");
+        connect_requested(app);
+    }
 }
 
 /// The main window's size and place, saved now and waited for (before a
@@ -246,18 +491,18 @@ pub fn has_main(app: &AppHandle) -> bool {
 
 /// Whether a shell window is up showing "Starting Job Hound…".
 pub fn starting_shown(app: &AppHandle) -> bool {
-    shell_windows(app).iter().any(|w| showing(w, "starting.html"))
+    shown(app, STARTING_PAGE).is_some()
 }
 
 pub fn show_starting(app: &AppHandle) {
     let shell = app.state::<Shell>();
     let Ok(_ui) = shell.ui.lock() else { return };
-    let existing = shell_windows(app);
-    if let Some(w) = existing.iter().find(|w| showing(w, "starting.html")) {
+    let existing = passing_windows(app);
+    if let Some(w) = existing.iter().find(|w| showing(w, STARTING_PAGE)) {
         bring_forward(w);
         return;
     }
-    if let Err(e) = build_shell(app, "starting.html", None, 460.0, 300.0) {
+    if let Err(e) = build_shell(app, STARTING_PAGE, None, (460.0, 300.0), true) {
         shell.log(&format!("could not show the starting page: {e}"));
     }
     for w in existing {
@@ -265,21 +510,23 @@ pub fn show_starting(app: &AppHandle) {
     }
 }
 
-/// The problem page, in place of every other window. Shown even after
-/// --hidden: Job Hound never fails to start silently.
-pub fn show_problem(app: &AppHandle, problem: &Problem) {
+/// The problem page, in place of every other window but the connect page.
+/// Shown even after --hidden: Job Hound never fails to start silently.
+/// `anew`: this problem has just been met, so a page that still shows one (it
+/// may say "Trying again…") is replaced; otherwise that page comes forward.
+pub fn show_problem(app: &AppHandle, problem: &Problem, anew: bool) {
     let shell = app.state::<Shell>();
     let Ok(_ui) = shell.ui.lock() else { return };
     shell.want_window.store(true, Ordering::SeqCst);
-    let existing = shell_windows(app);
-    if existing.len() == 1 && showing(&existing[0], "problem.html") {
+    let existing = passing_windows(app);
+    if !anew && existing.len() == 1 && showing(&existing[0], PROBLEM_PAGE) {
         bring_forward(&existing[0]);
         return;
     }
-    let data = serde_json::json!({ "message": problem.message, "lines": problem.lines });
+    let data = serde_json::json!({ "message": problem.message, "lines": problem.lines, "own": problem.own });
     // serde_json's output is a valid JavaScript literal; the page shows it as text.
     let script = format!("Object.defineProperty(window, '__JH_PROBLEM__', {{ value: Object.freeze({data}) }});");
-    if let Err(e) = build_shell(app, "problem.html", Some(script), 680.0, 520.0) {
+    if let Err(e) = build_shell(app, PROBLEM_PAGE, Some(script), (680.0, 520.0), true) {
         shell.log(&format!("could not show the problem page: {e}"));
     }
     for w in existing {
@@ -296,10 +543,16 @@ pub fn show_problem(app: &AppHandle, problem: &Problem) {
     }
 }
 
-fn build_shell(app: &AppHandle, page: &str, script: Option<String>, width: f64, height: f64) -> Result<WebviewWindow, String> {
+/// One of the shell's own pages, shown. `focus`: see place_and_show.
+fn build_shell(app: &AppHandle, page: &'static str, script: Option<String>, (width, height): (f64, f64), focus: bool) -> Result<WebviewWindow, String> {
     let shell = app.state::<Shell>();
     let n = shell.shell_windows.fetch_add(1, Ordering::SeqCst) + 1;
     let label = format!("{SHELL_PREFIX}{n}");
+    // Before the window: whoever sees it must be able to tell its page.
+    if let Ok(mut pages) = shell.shell_pages.lock() {
+        pages.retain(|l, _| app.get_webview_window(l).is_some());
+        pages.insert(label.clone(), page);
+    }
     let local = local_origin();
     let nav_app = app.clone();
     let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(page.into()))
@@ -307,6 +560,7 @@ fn build_shell(app: &AppHandle, page: &str, script: Option<String>, width: f64, 
         .inner_size(width, height)
         .min_inner_size(360.0, 240.0)
         .center()
+        .focused(focus)
         .on_navigation(move |url| match nav::shell_navigation(url, &local) {
             Nav::Allow => true,
             Nav::Browser => {
@@ -314,7 +568,7 @@ fn build_shell(app: &AppHandle, page: &str, script: Option<String>, width: f64, 
                 false
             }
             // The shell's pages never go to the server, so never through a ticket.
-            Nav::Refuse | Nav::Ticket => {
+            Nav::Refuse | Nav::Ticket | Nav::Connect => {
                 nav_app.state::<Shell>().log(&format!("refused a navigation in a shell window to {}", url.scheme()));
                 false
             }
@@ -332,15 +586,79 @@ fn build_shell(app: &AppHandle, page: &str, script: Option<String>, width: f64, 
     let close_app = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { .. } = e {
-            // Closed by the user while starting: no window when it is ready.
             let shell = close_app.state::<Shell>();
-            if matches!(shell.phase(), Phase::Starting | Phase::Restarting) {
+            if page == CONNECT_PAGE {
+                switch::stop_connecting(&shell);
+            }
+            if closed_for_good(page, &shell.phase(), has_main(&close_app)) {
                 shell.want_window.store(false, Ordering::SeqCst);
             }
         }
     });
-    bring_forward(&w);
+    if focus {
+        bring_forward(&w);
+    }
     Ok(w)
+}
+
+/// Whether closing a shell window with its X means that the user wants no
+/// window for now: closed while starting, no window comes when it is ready;
+/// closed while the main computer is away, none comes when it is back.
+fn closed_for_good(page: &str, phase: &Phase, main_open: bool) -> bool {
+    match phase {
+        Phase::Starting | Phase::Restarting => page != CONNECT_PAGE,
+        Phase::Remote(_) => !main_open,
+        Phase::Running { .. } | Phase::Problem(_) => false,
+    }
+}
+
+/// Whose Job Hound a main window shows, fixed when it is made.
+#[derive(Clone)]
+enum Site {
+    /// This computer's own server's, at this address when it was made.
+    Own(Url),
+    /// Another computer's, at `there`; `n` numbers the window.
+    Other { there: Address, n: u32 },
+}
+
+impl Site {
+    /// The address the window may show. For the own server it is read when
+    /// the rules run, not when the window was made: after a restart on
+    /// another port the window follows it.
+    fn server(&self, app: &AppHandle) -> Url {
+        match self {
+            Site::Own(made) => app.state::<Shell>().main_server().unwrap_or_else(|| made.clone()),
+            Site::Other { there, .. } => there.base(),
+        }
+    }
+
+    fn navigation(&self, app: &AppHandle, url: &Url) -> Nav {
+        match self {
+            Site::Own(_) => nav::main_navigation(url, &self.server(app)),
+            Site::Other { there, .. } => nav::remote_navigation(url, &there.base()),
+        }
+    }
+
+    /// Whether the window may be sent to its own computer now: always on
+    /// this one. The way to another may have changed since its page came (the
+    /// page loads itself again after an update, or the user does): asked
+    /// again each time, and when it may not, remote.rs closes the window, as
+    /// for a page that did not come, and says why.
+    fn may_go(&self, app: &AppHandle) -> bool {
+        let Site::Other { there, n } = self else { return true };
+        let shell = app.state::<Shell>();
+        let Err(trouble) = connect::may_open(there, shell.own_port(), connect::FIND_QUICK) else { return true };
+        shell.log(&format!("the window was not sent to the main computer again: {}", trouble.said()));
+        shell.note_load(*n, Load::Failed);
+        false
+    }
+
+    fn new_window(&self, app: &AppHandle, url: &Url) -> NewWindow {
+        match self {
+            Site::Own(_) => nav::main_new_window(url, &self.server(app)),
+            Site::Other { there, .. } => nav::remote_new_window(url, &there.base()),
+        }
+    }
 }
 
 fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
@@ -348,13 +666,15 @@ fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
     let server = nav::server_url(port);
     shell.set_main_server(&server);
     let first_url = entry(&shell, port, None);
-    // The rules read the server's address when they run, not when the window
-    // was made: after a restart on another port the window follows it.
-    let current = |app: &AppHandle, made: &Url| app.state::<Shell>().main_server().unwrap_or_else(|| made.clone());
+    build_window(app, first_url, Site::Own(server), true)
+}
+
+fn build_window(app: &AppHandle, first_url: Url, site: Site, focus: bool) -> Result<WebviewWindow, String> {
+    let shell = app.state::<Shell>();
     let nav_app = app.clone();
-    let nav_made = server.clone();
+    let nav_site = site.clone();
     let new_app = app.clone();
-    let new_made = server.clone();
+    let new_site = site.clone();
     let dl_app = app.clone();
     let mut b = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(first_url))
         .title("Job Hound")
@@ -362,8 +682,9 @@ fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
         .min_inner_size(420.0, 480.0)
         .center()
         .visible(false)
-        .on_navigation(move |url| match nav::main_navigation(url, &current(&nav_app, &nav_made)) {
-            Nav::Allow => true,
+        .focused(focus)
+        .on_navigation(move |url| match nav_site.navigation(&nav_app, url) {
+            Nav::Allow => nav_site.may_go(&nav_app),
             Nav::Browser => {
                 open_in_browser(&nav_app, url);
                 false
@@ -373,13 +694,17 @@ fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
                 false
             }
             Nav::Ticket => {
-                let_in_again(&nav_app, &current(&nav_app, &nav_made));
+                let_in_again(&nav_app, &nav_site.server(&nav_app));
+                false
+            }
+            Nav::Connect => {
+                connect_asked(&nav_app);
                 false
             }
         })
         .on_new_window(move |url, _features| {
-            let server = current(&new_app, &new_made);
-            match nav::main_new_window(&url, &server) {
+            let server = new_site.server(&new_app);
+            match new_site.new_window(&new_app, &url) {
                 NewWindow::Download => download_in_page(&new_app, &url),
                 NewWindow::Browser => open_in_browser(&new_app, &url),
                 NewWindow::Ticket => {
@@ -387,6 +712,7 @@ fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
                         browser_let_in(&new_app, port, nav::place_of(&url, &server), url.clone());
                     }
                 }
+                NewWindow::Connect => connect_asked(&new_app),
                 NewWindow::Refuse => {
                     new_app.state::<Shell>().log(&format!("refused a new window for a {}: address", url.scheme()));
                 }
@@ -402,26 +728,54 @@ fn build_main(app: &AppHandle, port: u16) -> Result<WebviewWindow, String> {
             PermissionKind::AutomaticDownloads => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         });
+    b = match &site {
+        Site::Own(_) => b.initialization_script(DESKTOP_WORD),
+        Site::Other { there, n } => {
+            let (origin, n) = (there.base().origin().ascii_serialization(), *n);
+            let load_app = app.clone();
+            // The web view says "finished" for a page that did not come too,
+            // with the address it was to have; what it shows then is an
+            // error page of its own, on no origin of the computer's. It says
+            // "started" when a page begins to come: from then on it is there,
+            // however long a slow network takes for the rest of it.
+            b.on_page_load(move |w, load| {
+                let finished = load.event() == PageLoadEvent::Finished;
+                let (app, origin) = (load_app.clone(), origin.clone());
+                let _ = w.eval_with_callback("location.origin", move |shows| {
+                    let came = serde_json::from_str::<String>(&shows).is_ok_and(|o| o == origin);
+                    if came || finished {
+                        app.state::<Shell>().note_load(n, if came { Load::Loaded } else { Load::Failed });
+                    }
+                });
+            })
+        }
+    };
     if let Some(dir) = &shell.dirs.webview {
         b = b.data_directory(dir.clone());
     }
     // Fixed words: the builder's error may hold the window's address.
     let w = b.build().map_err(|_| "the window could not be made".to_string())?;
     let ev_app = app.clone();
+    let remote = matches!(site, Site::Other { .. });
     w.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { .. } = e {
             // The plugin writes its file only when the app exits; a shell
             // that is later killed would forget the window otherwise. Saved
             // while the window still exists, so its size can be read.
             let _ = ev_app.save_window_state(state_flags());
-            first_close_notice(&ev_app);
+            if remote {
+                // Until the user asks for it again, no window comes by itself.
+                ev_app.state::<Shell>().want_window.store(false, Ordering::SeqCst);
+            }
+            first_close_notice(&ev_app, remote);
         }
     });
     Ok(w)
 }
 
-/// The first time the user closes the window: say where Job Hound went.
-fn first_close_notice(app: &AppHandle) {
+/// The first time the user closes the window: say where Job Hound went. A
+/// computer that opens another one's Job Hound runs no searches.
+fn first_close_notice(app: &AppHandle, remote: bool) {
     let shell = app.state::<Shell>();
     if shell.quitting() {
         return;
@@ -433,10 +787,8 @@ fn first_close_notice(app: &AppHandle) {
     }
     shell.update_settings(|s| s.close_notice_shown = true);
     let place = if cfg!(target_os = "macos") { "in the menu bar" } else { "in the tray by the clock (it may be under the ^ arrow)" };
-    notify(
-        app,
-        &format!("Job Hound is still running so your scheduled searches can run. Find it {place} to open it again or to quit."),
-    );
+    let why = if remote { "" } else { " so your scheduled searches can run" };
+    notify(app, &format!("Job Hound is still running{why}. Find it {place} to open it again or to quit."));
 }
 
 /// Only http and https addresses get here (nav.rs); anything else could
@@ -589,6 +941,25 @@ mod tests {
         assert!(!is_shell_label("shell-x"));
         assert!(!is_shell_label("main"));
         assert!(!is_shell_label("main-shell-1"));
+    }
+
+    #[test]
+    fn closing_a_page_keeps_windows_away_only_while_one_would_come_by_itself() {
+        use crate::connect::Trouble;
+        use crate::shell::Remote;
+        // While this computer's server starts.
+        assert!(closed_for_good(STARTING_PAGE, &Phase::Starting, false));
+        assert!(closed_for_good(STARTING_PAGE, &Phase::Restarting, false));
+        assert!(!closed_for_good(CONNECT_PAGE, &Phase::Starting, false), "the app still comes");
+        // While the main computer is away, or its address is missing.
+        for r in [Remote::Looking, Remote::Away(Trouble::Nothing), Remote::NoAddress] {
+            assert!(closed_for_good(UNREACHABLE_PAGE, &Phase::Remote(r), false));
+            assert!(closed_for_good(CONNECT_PAGE, &Phase::Remote(r), false));
+        }
+        // The app is open behind the connect page.
+        assert!(!closed_for_good(CONNECT_PAGE, &Phase::Remote(Remote::Open), true));
+        assert!(!closed_for_good(CONNECT_PAGE, &Phase::Running { port: 8787, owned: true }, true));
+        assert!(!closed_for_good(PROBLEM_PAGE, &Phase::Problem(Problem { message: String::new(), lines: vec![], own: false }), false));
     }
 
     #[test]

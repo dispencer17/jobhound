@@ -16,6 +16,7 @@ import { createDocuments } from "../../src/core/documents.mjs";
 import { createEvents } from "../../src/core/events.mjs";
 import { resolvePaths, ensurePaths } from "../../src/core/paths.mjs";
 import { createEngine } from "../../src/tasks/engine.mjs";
+import { createProviderSetup } from "../../src/domain/provider-setup.mjs";
 import { createInternal } from "../../src/http/routes/internal.mjs";
 import { createHandler } from "../../src/http/server.mjs";
 
@@ -198,8 +199,9 @@ export async function boot(opts = {}) {
   const internal = createInternal();
   const runtime = opts.runtime || fakeRuntime();
   const auth = opts.auth || fakeAuth();
+  const providerSetup = createProviderSetup({ runtime, events, now });
   const ctx = {
-    paths, store, documents, events, engine, runtime, log, now, internal,
+    paths, store, documents, events, engine, runtime, providerSetup, log, now, internal,
     llm: opts.llm || { describe: () => ({ primary: null, stages: {} }) },
     fetch: async () => { throw new Error("the network is not available in tests"); },
     pipelines: opts.pipelines || {},
@@ -226,6 +228,7 @@ export async function boot(opts = {}) {
       if (closed) return;
       closed = true;
       for (const task of engine.list()) task.cancel();
+      await providerSetup.close();
       events.close();
       await new Promise(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
       await new Promise(resolve => setImmediate(resolve));

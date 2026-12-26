@@ -207,7 +207,7 @@ test("a file too big to be a setup file is refused before it is read", async () 
 });
 
 // ---------- the dim text colour ----------
-test("the dim text colour reads at 4.5:1 or better on every panel background", () => {
+test("dim, link, warning and error text reads at 4.5:1 or better on every background", () => {
   const css = readFileSync(new URL("../web/css/app.css", import.meta.url), "utf8");
   const v = name => (new RegExp(`--${name}:(#[0-9a-f]{6})`, "i").exec(css) || [])[1];
   const lum = hex => {
@@ -215,12 +215,12 @@ test("the dim text colour reads at 4.5:1 or better on every panel background", (
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  for (const bg of ["bg", "bg2", "bg3", "card", "card2", "chip"]) {
-    assert.ok(ratio(v("muted2"), v(bg)) >= 4.5, `--muted2 on --${bg}: ${ratio(v("muted2"), v(bg)).toFixed(2)}`);
+  for (const bg of ["bg", "surface", "raised", "hover"]) {
+    for (const text of ["text-2", "accent", "warn", "danger"]) assert.ok(ratio(v(text), v(bg)) >= 4.5, `--${text} on --${bg}: ${ratio(v(text), v(bg)).toFixed(2)}`);
   }
-  assert.ok(lum(v("muted2")) < lum(v("muted")), "still dimmer than --muted");
-  const sl = /\.scoreblock\.unscored \.sl\{[^}]*font-size:(\d+(?:\.\d+)?)px/.exec(css);
-  assert.ok(sl && Number(sl[1]) >= 11, "Not scored yet is at least 11px");
+  assert.ok(lum(v("text-2")) < lum(v("text")), "still dimmer than --text");
+  assert.ok(ratio(v("accent-ink"), v("accent")) >= 4.5, "the words on a filled button");
+  assert.match(css, /--fs-s:13px/, "the smallest text is 13px");
 });
 
 // ---------- the AI list in the walk-through ----------
@@ -238,7 +238,7 @@ test("in plain words the AI list says connect, and keeps commands behind Show th
   assert.match(outside, /connect/i);
   assert.match(html, /<summary>Show the command<\/summary>[\s\S]*<code>alpha login<\/code>/);
   assert.match(html, /<code>npm i -g gamma<\/code>/);
-  // ⚙ Agent keeps its own words.
+  // Agent keeps its own words.
   assert.match(providers.providerListHTML({ loaded: true, providers: [{ id: "alpha", displayName: "Alpha", status: "auth_required", enabled: true, loginHint: "Run `alpha login`.", models: [] }] }), /sign-in needed/);
 });
 

@@ -54,6 +54,10 @@ function codeOnly(file, text) {
 const ALLOWED = [
   { file: "js/agent.js", origin: "https://linkedin.com",
     why: "placeholder text in the applicant's LinkedIn field, showing the shape of the user's own link; nothing requests it" },
+  { file: "js/wayin.js", origin: "https://www.linkedin.com",
+    why: "a people search the user opens in their own browser by clicking a link; Job Hound itself never requests it" },
+  { file: "js/careermap.js", origin: "https://creativecommons.org",
+    why: "a link to the license of the career information, which that license asks for; nothing requests it" },
 ];
 
 const ADDRESS = /\b(?:https?|wss?):\/\/[a-z0-9][a-z0-9.-]*(?::\d+)?/gi;
@@ -212,6 +216,17 @@ test("the shell's copy says nothing about signing in, the cloud, other devices o
     codeOnly(f, read(f)).split("\n").forEach((line, i) => {
       for (const [re, what] of STALE_COPY) if (re.test(line)) hits.push(`${f}:${i + 1} ${what}: ${line.trim().slice(0, 100)}`);
     });
+  }
+  assert.deepEqual(hits, [], hits.join("\n"));
+});
+
+// A paired device may be a phone or another computer. What is about a phone
+// alone (its camera, dismissing a tip by a tap) still says phone.
+test("the section for other devices has one name, and no paired device is called a phone", () => {
+  const OLD = /phone access|pair a phone|(?:pair|unpair) this phone|this phone (?:isn't|is no longer)|any phone you|phones? you've paired|from a phone\b/i;
+  const hits = [];
+  for (const f of served) {
+    codeOnly(f, read(f)).split("\n").forEach((line, i) => { if (OLD.test(line)) hits.push(`${f}:${i + 1} ${line.trim().slice(0, 100)}`); });
   }
   assert.deepEqual(hits, [], hits.join("\n"));
 });

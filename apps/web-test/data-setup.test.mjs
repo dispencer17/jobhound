@@ -577,7 +577,7 @@ test("presets: a saved preset holds every active factor's weight; a template lea
 });
 
 test("the export file carries the setup row as stored (null when there is none)", () => {
-  assert.deepEqual(Object.keys(JSON.parse(st.exportBlob())).sort(), ["jobs", "presets", "schemaVersion", "seedVersion", "setup", "weights"]);
+  assert.deepEqual(Object.keys(JSON.parse(st.exportBlob())).sort(), ["jobs", "people", "presets", "schemaVersion", "seedVersion", "setup", "weights"]);
   useSetup({ off: ["pace"], custom: [GYM] });
   const file = JSON.parse(st.exportBlob());
   assert.deepEqual(file.setup.off, ["pace"]);

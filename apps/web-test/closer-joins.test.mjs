@@ -119,8 +119,8 @@ test("a place made in the walk-through is accepted by Job Hound, researched by a
 
   const { cardBody } = await W.win.load("render.js");
   const body = cardBody(job);
-  assert.match(body, /<span class="k">Climbing gym<\/span><span class="v">Northside Climbing, 3\.1 mi \/ 9 min — gyms\.example\.org<\/span>/);
-  assert.match(body, /Housing — rent \(4BR\)/, "housing labels follow the setup's bedrooms");
+  assert.match(body, /<span class="k">Climbing gym<\/span><span>Northside Climbing, 3\.1 mi \/ 9 min — gyms\.example\.org<\/span>/);
+  assert.match(body, /Rent \(4BR\)/, "housing labels follow the setup's bedrooms");
   assert.doesNotMatch(body, /<span class="k">Airport<\/span>/);
 });
 

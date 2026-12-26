@@ -2,26 +2,26 @@
 //
 // There is one product version: the release Job Hound's server and its
 // installer carry (apps/server/package.json, apps/desktop/src-tauri/
-// tauri.conf.json). The header shows it; render.js replaces it with the one
+// tauri.conf.json). The footer shows it; render.js replaces it with the one
 // the server reports once it answers. PRODUCT_VERSION is that release, so the
-// header is right before then too.
+// footer is right before then too.
 //
 // The web app's own build counter is shown in the footer ("build N") and is
 // the service worker's VERSION (its cache name), so a new build reaches every
 // browser. Ship a change to the web app: bump APP_BUILD, APP_DATE and
 // APP_NOTE here, the VERSION line in sw.js, and the two stamps in index.html
 // (verline and verfoot), all together. apps/web-test/smoke.mjs checks they agree.
-export const PRODUCT_VERSION = "0.1.0";
-export const APP_BUILD = "28";
-export const APP_DATE = "2026-12-23";
-export const APP_NOTE = "Employer packs for more fields, and a gentler search";
+export const PRODUCT_VERSION = "0.2.0";
+export const APP_BUILD = "38";
+export const APP_DATE = "2026-12-26";
+export const APP_NOTE = "A calmer look, with people, the map and hiring soon";
 
-/** The header line: the product version (the server's, when known), the date and the note. */
+/** The footer's first line: the product version (the server's, when known). */
 export function versionLine(product = PRODUCT_VERSION) {
-  return `v${product} · ${APP_DATE} · ${APP_NOTE}`;
+  return `Job Hound ${product}`;
 }
 
-/** The footer stamp: this web app's build. */
+/** Beside it: this web app's build. */
 export function footLine() {
-  return `Job Hound build ${APP_BUILD} · ${APP_DATE}`;
+  return `build ${APP_BUILD}, ${APP_DATE}`;
 }

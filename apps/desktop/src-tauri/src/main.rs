@@ -14,6 +14,12 @@
 // before it quits or restarts to update (localkey.rs). Neither file's
 // secret, nor a link or header made with it, is ever logged.
 //
+// Or it opens the Job Hound of another computer of the user's, over their
+// Tailscale or home network, when desktop.json has a "connect" (settings.rs,
+// switch.rs): the window then shows that computer's page, and no server is
+// started, attached to or looked for on this one (remote.rs). All it sends
+// there itself is a plain GET /api/health (connect.rs).
+//
 // Command line: job-hound-desktop [--hidden] [--quit]   (see args.rs)
 //
 // Environment (none is needed in normal use; the rest is for tests and
@@ -49,8 +55,8 @@
 //
 // Modules: main.rs wires things together. Logic that can be tested without a
 // window is in args, settings, health, port, runfile, localkey, datadir,
-// restart, logfile, nav, ask, autostart, server and update, each with unit
-// tests (`cargo test`).
+// restart, logfile, nav, ask, autostart, server, job, connect, tailscale,
+// remote, switch and update, each with unit tests (`cargo test`).
 //
 // A plugin may put a script into every page, the app's own included, and the
 // app's page may call no plugin (capabilities/). So no plugin whose script
@@ -64,24 +70,31 @@ mod args;
 mod ask;
 mod autostart;
 mod commands;
+mod connect;
 mod datadir;
 mod health;
+#[cfg(windows)]
+mod job;
 mod localkey;
 mod logfile;
 mod nav;
 mod port;
+mod remote;
 mod restart;
 mod runfile;
 mod server;
 mod settings;
 mod shell;
 mod supervisor;
+mod switch;
+mod tailscale;
 mod tray;
 mod update;
 mod updater;
 mod windows;
 
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::{mpsc, Arc, Mutex};
 
 use tauri::{Manager, RunEvent};
@@ -140,7 +153,16 @@ fn main() {
                 .skip_initial_state(windows::MAIN)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![commands::retry, commands::open_log_folder, commands::quit])
+        .invoke_handler(tauri::generate_handler![
+            commands::retry,
+            commands::open_log_folder,
+            commands::quit,
+            commands::connect,
+            commands::cancel_connect,
+            commands::change_address,
+            commands::use_this_computer,
+            commands::main_computer
+        ])
         .setup(move |app| {
             if args.quit {
                 // Only reached when no other copy is running: nothing to quit.
@@ -160,6 +182,9 @@ fn main() {
             ));
             let settings_path = dirs.config.join(settings::FILE_NAME);
             let settings = settings::Settings::load(&settings_path);
+            if settings.hold() == Some(&settings::Hold::Damaged) {
+                desktop_log.line("desktop.json is damaged, but it still names a main computer: no server is started here, and the file stays as it is until the user chooses");
+            }
             let (tx, rx) = mpsc::channel();
             app.manage(Shell {
                 server_log: Arc::new(RollingLog::new(dirs.logs.join("server.log"), MAX_BYTES)),
@@ -176,6 +201,13 @@ fn main() {
                 to_supervisor: Mutex::new(tx),
                 ui: Mutex::new(()),
                 shell_windows: AtomicU32::new(0),
+                remote_main: Mutex::new(None),
+                remote_windows: AtomicU32::new(0),
+                looks: AtomicU64::new(0),
+                shell_pages: Mutex::new(HashMap::new()),
+                switching: AtomicBool::new(false),
+                press: Mutex::new(None),
+                another_runs: AtomicBool::new(false),
                 main_server: Mutex::new(None),
                 browser_limit: Mutex::new(nav::Limit::new()),
                 download_limit: Mutex::new(nav::Limit::new()),

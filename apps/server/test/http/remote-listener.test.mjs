@@ -368,7 +368,7 @@ describe("apply(): which listener is open", () => {
   });
 
   for (const [code, pattern] of [["EADDRINUSE", /another program is already using port 8787/], ["EADDRNOTAVAIL", /no longer has the address/],
-    ["EACCES", /didn't allow Job Hound to use port 8787/], ["EWHATEVER", /couldn't start \(EWHATEVER\)/]]) {
+    ["EACCES", /didn't allow Job Hound to use port 8787/], ["EWHATEVER", /can't connect \(EWHATEVER\)/]]) {
     test(`${code} is reported in status, never thrown`, async t => {
       const r = rig(t, { servers: fakeServers({ failWith: code }) });
       r.store.setSetting("remote", { enabled: true });
@@ -376,7 +376,7 @@ describe("apply(): which listener is open", () => {
       const status = r.remote.status();
       assert.deepEqual(status.listening, []);
       assert.match(status.message, pattern);
-      assert.match(status.message, /^Phone access couldn't start/);
+      assert.match(status.message, /^Phones and other computers can't connect/);
       assert.deepEqual(r.remote.reachable(), []);
     });
   }
@@ -404,7 +404,7 @@ describe("apply(): which listener is open", () => {
     const lines = r.logged.filter(line => /^remote:/.test(line));
     assert.equal(lines.length, 2, lines.join("\n"));
     assert.match(lines[0], /listening on/);
-    assert.equal(lines[1], "remote: phone access off");
+    assert.equal(lines[1], "remote: phones and other computers: off");
   });
 
   test("the log says what changed once, not on every re-check", async t => {

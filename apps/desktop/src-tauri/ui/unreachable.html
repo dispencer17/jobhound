@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Job Hound</title>
+<link rel="stylesheet" href="shell.css">
+<script src="unreachable.js" defer></script>
+</head>
+<body class="unreachable">
+  <h1 id="title">Can't reach your main computer</h1>
+  <p>Job Hound on this computer opens the list kept at <span id="address">your main computer</span>.</p>
+  <div id="checks">
+    <p>Check that the main computer</p>
+    <ul>
+      <li>is on and awake</li>
+      <li>has Job Hound running (look by its clock)</li>
+      <li id="network">has Tailscale connected, and so does this one</li>
+    </ul>
+  </div>
+  <p id="off" hidden>Tailscale isn't connected on this computer, and the main computer is reached through it. Connect Tailscale (look by the clock); Job Hound then opens by itself.</p>
+  <p id="home" hidden>The main computer is on a home network now, where nothing is encrypted, and you haven't said that this is fine. If you trust that network, press Change address, then Connect. Otherwise use its Tailscale address.</p>
+  <p id="else" hidden>Something else answered at this address. Check the address, and that Job Hound on the main computer is up to date.</p>
+  <p id="again" class="muted">It is asked again every few seconds, and Job Hound opens by itself once it answers.</p>
+  <div class="buttons">
+    <button id="retry" class="primary" type="button">Try again</button>
+    <button id="change" type="button">Change address</button>
+    <button id="own" type="button">Use this computer on its own</button>
+  </div>
+  <p id="status" class="muted" role="status"></p>
+</body>
+</html>

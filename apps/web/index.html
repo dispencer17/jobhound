@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#101416">
 <title>Job Hound</title>
 <!-- use-credentials: on a paired phone the manifest is only served with the pairing cookie -->
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
@@ -14,139 +14,89 @@
 </head>
 <body>
 <header class="top">
-  <div class="topbar">
-    <div>
-      <h1>Job <span class="em">Hound</span></h1>
-      <p class="verline" id="verline">v0.1.0 · 2026-12-23 · Employer packs for more fields, and a gentler search</p>
-      <p class="sub">Your private job tracker, running on your own computer. It scores roles on what matters to you, and your agent finds new ones, tailors your documents and applies for you. Tap or hover any <span class="tip" tabindex="0" data-tip="Dotted underlines like this carry an explanation — acronyms, data sources, and how each score is calculated. On a phone, tap them; tap anywhere else to dismiss.">dotted term</span> for details.</p>
+  <h1>Job Hound</h1>
+  <button class="syncchip" id="syncchip" type="button" data-kind="off" aria-live="polite"></button>
+  <button class="btn ghost" id="signalsbtn" title="Companies that may hire soon, before the jobs are posted">Hiring soon</button>
+  <button class="btn ghost" id="peoplebtn">People</button>
+  <button class="btn ghost" id="profilebtn">Profile</button>
+  <button class="btn ghost" id="agentbtn">Agent</button>
+  <details class="menu" id="moremenu">
+    <summary class="btn ghost">More</summary>
+    <div class="menupanel">
+      <button class="menuitem phone" data-for="signalsbtn">Hiring soon</button>
+      <button class="menuitem phone" data-for="peoplebtn">People</button>
+      <button class="menuitem phone" data-for="profilebtn">Profile</button>
+      <button class="menuitem phone" data-for="agentbtn">Agent</button>
+      <button class="menuitem" id="cleanupbtn">Clean up list</button>
+      <button class="menuitem" id="expandToggle">Expand all</button>
+      <button class="menuitem" id="promptbtn">Research prompt</button>
+      <button class="menuitem" id="helpbtn">Help and glossary</button>
+      <hr>
+      <button class="menuitem" id="exportbtn">Export data</button>
+      <button class="menuitem" id="importbtn">Import data</button>
+      <button class="menuitem danger" id="resetbtn">Delete all roles</button>
+      <button class="menuitem danger" id="nopeoplebtn">Delete all people</button>
     </div>
-    <button class="syncchip" id="syncchip" type="button" data-kind="off" aria-live="polite">…</button>
-  </div>
+  </details>
+  <button class="btn primary" id="addbtn">Add role</button>
 </header>
 
+<main>
 <!-- "Finish setup" until the setup walk-through is done; on a phone, one line
      saying to finish it on the computer. Filled by onboarding.js. -->
 <div class="setupbar" id="setupbar" role="status" hidden></div>
-
-<div class="kpis" id="kpis"></div>
+<!-- Needs your input first: it is the only part of the page that waits on the user. -->
+<div class="review-wrap" id="reviewwrap"></div>
 
 <div class="controls">
-  <input type="text" id="search" placeholder="Search role, company, location, skills, notes…" aria-label="Search">
-  <select id="fCompany" aria-label="Filter by company"><option value="">All companies</option></select>
+  <input type="text" id="search" placeholder="Search roles, companies, skills, notes" aria-label="Search">
   <select id="fStatus" aria-label="Filter by status"><option value="">All statuses</option></select>
   <div class="group">
     <!-- one sort per factor you have on is added between these by render.js renderSortOptions() -->
     <select id="sort" aria-label="Sort">
-      <option value="match">Sort: Best match</option>
-      <option value="salary">Sort: Salary</option>
-      <option value="company">Sort: Company</option>
-      <option value="role">Sort: Role</option>
-      <option value="location">Sort: Location</option>
-      <option value="status">Sort: Status</option>
-      <option value="deadline">Sort: Deadline</option>
-      <option value="added">Sort: Date added</option>
+      <option value="match">Best match</option>
+      <option value="deadline">Deadline</option>
+      <option value="added">Date added</option>
+      <option value="salary">Salary</option>
+      <option value="status">Status</option>
+      <option value="company">Company</option>
+      <option value="role">Role</option>
+      <option value="location">Location</option>
     </select>
-    <button class="btn ghost" id="sortDir" title="Toggle sort direction">▼</button>
+    <button class="btn" id="sortDir" aria-label="Reverse sort order">↓</button>
   </div>
-  <span class="ctl-break" aria-hidden="true"></span>
-  <button class="btn" id="wbtn" aria-expanded="false" aria-controls="wpanel">⚖ Priorities</button>
-  <button class="btn" id="viewToggle">▦ Table view</button>
-  <button class="btn" id="expandToggle">⤢ Expand all</button>
-  <button class="btn" id="editScores" aria-pressed="false">✎ Edit scores</button>
-  <span class="spacer"></span>
-  <button class="btn primary" id="addbtn">+ Add job</button>
-  <button class="btn" id="cleanupbtn" title="Suggests roles to archive, from how much attention each one gets">🧹 Clean up</button>
-  <button class="btn" id="profilebtn">👤 Profile</button>
-  <button class="btn" id="agentbtn">⚙ Agent</button>
-  <details class="menu" id="moremenu">
-    <summary class="btn" aria-label="More actions">⋯ More</summary>
-    <div class="menupanel" role="menu">
-      <button class="menuitem" role="menuitem" id="helpbtn">📖 Help &amp; glossary</button>
-      <button class="menuitem" role="menuitem" id="promptbtn">⧉ Research prompt</button>
-      <button class="menuitem" role="menuitem" id="exportbtn">↓ Export data</button>
-      <button class="menuitem" role="menuitem" id="importbtn">↑ Import data</button>
-      <hr>
-      <button class="menuitem danger" role="menuitem" id="resetbtn">🗑 Delete all roles…</button>
-    </div>
-  </details>
+  <button class="btn" id="wbtn" aria-expanded="false" aria-controls="wpanel">Priorities</button>
+  <button class="btn" id="mapToggle">Show map</button>
 </div>
 
 <div class="panel" id="wpanel">
-  <h2>Decision priorities — drag to weight what matters to you</h2>
-  <!-- built-in presets + your saved ones; rendered by render.js renderPresets() -->
   <div class="preset-row" id="presetrow"></div>
   <div class="wgrid" id="wgrid"></div>
-  <p style="font-size:12px;color:var(--muted2);margin:12px 0 0">The <b>Match</b> score on each card is a weighted average of its 1–10 sub-scores using these weights. Set a slider to 0 to ignore a factor entirely. Weights and saved presets are kept by Job Hound on your computer, so any phone you pair uses them too. <b>💾 Save as…</b> keeps the current sliders under a name of your choice; saving under an existing name updates that preset.</p>
+  <p class="hint" style="margin-top:14px">Match is the average of a role's scores, weighted by these. 0 ignores a factor.</p>
 </div>
 
-<div class="countbar">
-  <span id="countText"></span>
-  <span class="legend">
-    <span class="sw"><span class="dot" style="background:var(--poor)"></span>1–3</span>
-    <span class="sw"><span class="dot" style="background:var(--bad)"></span>4–5</span>
-    <span class="sw"><span class="dot" style="background:var(--okay)"></span>6–7</span>
-    <span class="sw"><span class="dot" style="background:var(--good)"></span>8–10</span>
-  </span>
-</div>
+<p class="countbar" id="countText"></p>
 
 <!-- shown by onboarding.js only when the tracker has no roles -->
-<div id="emptystate" hidden style="opacity:.55;pointer-events:none;padding:8px 0 4px">
-  <p style="margin:0 0 10px;font-size:14px;opacity:.9;pointer-events:auto">
-    Nothing here yet. When <b>your agent's search</b> runs, its finds will look like this.
-    You can also add roles yourself with <b>+ Add job</b>.</p>
-  <div class="cards" aria-hidden="true">
-    <div class="card" style="padding:14px 16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span><b>Example Co · Operations Analyst</b><br><span style="font-size:12.5px">Springfield · $70K–$90K (posted)</span></span>
-      <span class="tag">agent-found</span></div>
-    <div class="card" style="padding:14px 16px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span><b>Sample Corp · Project Coordinator</b><br><span style="font-size:12.5px">Remote · $60K–$75K (posted)</span></span>
-      <span class="tag">agent-found</span></div>
-  </div>
-</div>
+<div id="emptystate" class="list empty" hidden>No roles yet. Your agent adds what its searches find, or you can add one from its link.</div>
 
-<div class="cards" id="cards"></div>
-<div class="tablecard" id="tableWrap" style="display:none">
-  <table id="jobTable">
-    <thead><tr>
-      <th class="nosort">#</th><th class="nosort"></th>
-      <th data-sort="company">Company / Role <span class="arrow">▼</span></th>
-      <th data-sort="location">Location <span class="arrow">▼</span></th>
-      <th data-sort="salary">Salary <span class="arrow">▼</span></th>
-      <th data-sort="status">Status <span class="arrow">▼</span></th>
-      <th data-sort="added">Added <span class="arrow">▼</span></th>
-      <th data-sort="match" class="sorted">Weighted score <span class="arrow">▼</span></th>
-      <th class="nosort"></th>
-    </tr></thead>
-    <tbody id="tbody"></tbody>
-  </table>
-</div>
-
-<!-- Three lanes: the cards above are ACTIVE, this is REVIEW (agent couldn't
-     decide — needs a human answer), below is DEPRECATED. -->
-<div class="review-wrap" id="reviewwrap"></div>
+<!-- the map view: map.js draws it; the role picked on it opens in the list below it -->
+<div class="mapwrap" id="mapWrap" hidden></div>
+<div class="cards list" id="cards"></div>
 
 <div class="deprecated-wrap" id="deprecatedwrap"></div>
 
+</main>
+
 <div class="comparebar" id="comparebar">
-  <button class="btn primary" id="comparebtn">⇄ Compare (<span id="comparecount">0</span>)</button>
+  <button class="btn primary" id="comparebtn">Compare <span id="comparecount">0</span> roles</button>
 </div>
 
-<div class="foot">
-  <div>Last edited <span id="lastedited">—</span>. Every agent-found score cites its public source — tap or hover it. Salaries are estimates unless marked <b>posted</b>, which means the range was copied word for word from the employer. Changes save automatically to Job Hound on your computer, so any phone you pair sees them too. <span class="verfoot" id="verfoot">Job Hound build 28 · 2026-12-23</span></div>
-  <details>
-    <summary>Methodology &amp; data caveats</summary>
-    <div style="margin-top:8px;line-height:1.7">
-      <b>Match score</b> = Σ(sub-score × your weight) ÷ Σ(weights), rescaled 0–100. Sub-scores are 1–10; set any weight to 0 in ⚖ Priorities to ignore that factor.<br>
-      <b>Compensation sub-score</b> maps estimated total comp against the pay target in your 👤 Profile.<br>
-      <!-- the factors you have on, by where their score comes from; render.js renderMethodology() -->
-      <span id="methodfactors"><b>Affordability</b>, <b>Schools</b>, <b>Airport</b> are location scores shared by roles in the same metro (weight them to 0 if they don't apply to you).<br>
-      <b>Role fit</b>, <b>Raise by year 3</b>, <b>Springboard</b>, <b>Startup potential</b>, <b>Upward mobility</b>, <b>Work-life balance</b>, <b>Stability (low turnover)</b>, <b>Pace (non-bureaucratic)</b> are role and company scores from the posting, Glassdoor sentiment, tenure signals, alumni-founder data, and funding landscape.<br></span>
-      <b>Verify before applying:</b> agent-found roles are re-checked each time your agent's search runs, but always confirm salary and posting status on the employer's page before acting on them.
-    </div>
-  </details>
-</div>
-
-<div class="savechip" id="savechip">✓ Saved</div>
+<footer class="foot">
+  <span id="verline">Job Hound 0.2.0</span>
+  <span id="verfoot">build 38, 2026-12-26</span>
+  <span>Last edited <span id="lastedited">—</span></span>
+</footer>
 
 <div class="toast" id="updatetoast">
   <span id="updatemsg">A new version is available.</span>

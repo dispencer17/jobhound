@@ -1,4 +1,5 @@
-// Routes for phone access: the on/off setting, pairing, paired devices and
+// Routes for "Phones and other computers" (phone access, in this code's own
+// words; a paired device may be either): the on/off setting, pairing, paired devices and
 // the pairing page itself.
 //
 // WHO MAY CALL WHAT
@@ -28,9 +29,9 @@ const PAIR_PAGE = new URL("../pair.html", import.meta.url);
 const SMALL_BODY = 4 * 1024;
 const BINDS = new Set(["tailscale", "lan"]);
 
-const NOT_HERE = "Pairing is for phones. On this computer, open Job Hound from the Job Hound app or with npm run open.";
-const NOT_THROUGH_A_PROXY = "Job Hound doesn't pair phones through a proxy on this computer, such as tailscale serve. " +
-  "On the phone, open the address Job Hound shows under ⚙ Agent → Phone access.";
+const NOT_HERE = "Pairing is for phones and other computers. On this computer, open Job Hound from the Job Hound app or with npm run open.";
+const NOT_THROUGH_A_PROXY = "Job Hound doesn't pair devices through a proxy on this computer, such as tailscale serve. " +
+  "On the other device, open the address Job Hound shows under Agent → Phones and other computers.";
 // Headers a reverse proxy adds when it passes a request on (as http/auth.mjs reads them).
 const FORWARDED = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"];
 
@@ -61,7 +62,7 @@ export function preparePairPage(source) {
 }
 
 function requireTrusted(who) {
-  if (!who?.trusted) throw new HttpError(403, "This can only be changed from the computer that runs Job Hound, not from a phone.");
+  if (!who?.trusted) throw new HttpError(403, "This can only be changed on the computer that runs Job Hound, not from another device.");
 }
 
 function requirePaired(who) {
@@ -138,10 +139,10 @@ export function routes(ctx) {
       requireTrusted(who);
       const body = await readJson(req, SMALL_BODY);
       if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.enabled !== "boolean") {
-        throw new HttpError(400, "Say whether phone access should be on or off.");
+        throw new HttpError(400, "Say whether phones and other computers may connect: on or off.");
       }
       if (body.bind !== undefined && !BINDS.has(body.bind)) {
-        throw new HttpError(400, "Phone access can go through Tailscale or through your local network. Choose one of those.");
+        throw new HttpError(400, "Phones and other computers can connect through Tailscale or through your local network. Choose one of those.");
       }
       const current = store.getSetting("remote", {});
       const kept = current && typeof current === "object" && !Array.isArray(current) ? current : {};
@@ -163,8 +164,8 @@ export function routes(ctx) {
       const status = remote.status();
       const message = urls.length ? "" : (status.enabled && status.message) ||
         (status.enabled
-          ? "Phone access is on, but this computer has no address a phone can reach yet."
-          : "Phone access is off, so there is no address for a phone to open. Turn phone access on, then make a new code.");
+          ? "This is switched on, but this computer has no address that a phone or another computer can reach yet."
+          : "Phones and other computers can't connect yet: this is switched off. Switch it on, then make a new code.");
       sendOk(res, { code, expiresAt, urls, qrSvg: urls.length ? await qrFor(urls[0]) : "", message });
       return true;
     }
@@ -200,7 +201,7 @@ export function routes(ctx) {
       // user's other phones off. Checked before the id is looked up, so a
       // phone cannot learn which ids exist by trying them.
       if (!who?.trusted && who?.device?.id !== id) {
-        throw new HttpError(403, "A phone can only remove itself. Remove other devices on the computer that runs Job Hound.");
+        throw new HttpError(403, "A paired device can only remove itself. Remove other devices on the computer that runs Job Hound.");
       }
       if (!id || !auth.revokeDevice(id)) throw new HttpError(404, "That device isn't paired any more.");
       // A phone that removed itself should stop sending the dead cookie.

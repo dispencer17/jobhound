@@ -27,7 +27,7 @@ import { BOARDS, PACKS } from "../../domain/config.mjs";
 /** The settings key whose payload this file checks (kept in domain/setup.mjs, which the importer shares). */
 export { SETUP_KEY };
 
-export const PHONE_REFUSAL = "The setup can only be changed on the computer Job Hound runs on, not from a phone.";
+export const PHONE_REFUSAL = "The setup can only be changed on the computer Job Hound runs on, not from another device.";
 
 /**
  * Who may change the setup → nothing, or a 403. Called before the body is

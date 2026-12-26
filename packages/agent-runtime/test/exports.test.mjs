@@ -28,6 +28,11 @@ describe("package root exports", () => {
     assert.ok(Object.isFrozen(runtime.CODEX_BUILTIN_TOOLS));
   });
 
+  it("the actions and reasons of startSetup are exported", () => {
+    assert.ok(Object.isFrozen(runtime.SETUP_ACTIONS) && Object.isFrozen(runtime.SETUP_REASONS));
+    assert.equal(typeof runtime.AgentRuntime.prototype.startSetup, "function");
+  });
+
   it("the names that were exported before are all still there", () => {
     for (const name of [
       "AgentRuntime", "DEFAULT_STRUCTURED_TIMEOUT_MS", "ProviderRegistry", "BUILT_IN_DRIVERS", "PROVIDER_STATUSES",

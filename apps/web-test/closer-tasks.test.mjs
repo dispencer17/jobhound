@@ -438,8 +438,8 @@ test("cleanup: the dialog asks the agent with the roles it judged, and shows its
   await until(() => appTimers.count({ file: "cleanup.js", window: "clA" }) >= 1, "the dialog to wait");
   appTimers.run({ file: "cleanup.js", window: "clA" });
   const agentNote = A.document.getElementById("clAgent");
-  await until(() => /Your agent reviewed these/.test(agentNote.innerHTML), "the agent's answer to be shown");
+  await until(() => /Reviewed by your agent/.test(agentNote.innerHTML), "the agent's answer to be shown");
   const list = A.document.getElementById("clList").innerHTML;
-  assert.match(list, /🤖 never opened in a month/);
+  assert.match(list, /never opened in a month/);
   assert.match(list, /One role looks stale\./);
 });

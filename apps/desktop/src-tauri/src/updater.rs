@@ -40,15 +40,14 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use semver::Version;
-use tauri::menu::{Menu, MenuItem};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::ask::{self, Before};
 use crate::shell::{notify, Shell};
 use crate::supervisor;
 use crate::update::{self, Ask, Checked, Fetched, Next, Plan, Trigger, Trouble};
-use crate::windows;
+use crate::{tray, windows};
 
 /// How long latest.json may take to come.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -90,24 +89,14 @@ struct State {
     said_waiting: bool,
 }
 
-/// The tray's update items (tray.rs makes them; this module changes them).
-pub struct UpdateMenu {
-    pub menu: Menu<Wry>,
-    pub restart: MenuItem<Wry>,
-    /// Where the restart item goes when an update is ready.
-    pub restart_at: usize,
-}
-
 pub struct Updates {
     endpoint: String,
     test_build: bool,
     started_hidden: bool,
     window_shown: AtomicBool,
     restarting: AtomicBool,
-    restart_shown: AtomicBool,
     tx: Mutex<Sender<Msg>>,
     state: Mutex<State>,
-    menu: Mutex<Option<UpdateMenu>>,
 }
 
 /// At start, before the tray is made. Logs what the last restart to update
@@ -140,10 +129,8 @@ pub fn setup(app: &AppHandle, plan: Plan, started_hidden: bool) {
         started_hidden,
         window_shown: AtomicBool::new(false),
         restarting: AtomicBool::new(false),
-        restart_shown: AtomicBool::new(false),
         tx: Mutex::new(tx),
         state: Mutex::new(State::default()),
-        menu: Mutex::new(None),
     });
     let app = app.clone();
     let _ = thread::Builder::new().name("updates".into()).spawn(move || run(app, rx));
@@ -156,14 +143,6 @@ pub fn available(app: &AppHandle) -> bool {
 
 pub fn auto_on(app: &AppHandle) -> bool {
     app.state::<Shell>().settings.lock().map(|s| s.updates).unwrap_or(true)
-}
-
-pub fn set_menu(app: &AppHandle, menu: UpdateMenu) {
-    if let Some(u) = app.try_state::<Updates>() {
-        if let Ok(mut m) = u.menu.lock() {
-            *m = Some(menu);
-        }
-    }
 }
 
 /// The tray's "Check for updates".
@@ -266,7 +245,7 @@ fn check(app: &AppHandle, trigger: Trigger) {
     };
     if let Some(v) = gone {
         shell.log(&format!("update {v}: its downloaded installer is gone; it is no longer ready"));
-        hide_restart_item(app);
+        tray::offer_restart(app, None);
     }
     if ready.is_none() {
         // Left by an earlier update (its installer has long finished).
@@ -343,7 +322,7 @@ fn download(app: &AppHandle, trigger: Trigger, up: Update, version: Version) {
     };
     say(app, &update::after_download(trigger, &version, &fetched));
     if fetched == Fetched::Ready {
-        show_restart_item(app, &version);
+        tray::offer_restart(app, Some(&update::restart_item(&version)));
         maybe_ask(app);
     }
 }
@@ -410,31 +389,8 @@ fn forget_ready(app: &AppHandle) {
     if let Ok(mut s) = app.state::<Updates>().state.lock() {
         s.ready = None;
     }
-    hide_restart_item(app);
+    tray::offer_restart(app, None);
     remove_downloads(app);
-}
-
-fn show_restart_item(app: &AppHandle, version: &Version) {
-    let u = app.state::<Updates>();
-    let Ok(m) = u.menu.lock() else { return };
-    let Some(m) = m.as_ref() else { return };
-    let _ = m.restart.set_text(update::restart_item(version));
-    if !u.restart_shown.swap(true, Ordering::SeqCst) {
-        if let Err(e) = m.menu.insert(&m.restart, m.restart_at) {
-            app.state::<Shell>().log(&format!("the tray item to restart to update could not be added: {e}"));
-        }
-    }
-}
-
-fn hide_restart_item(app: &AppHandle) {
-    let u = app.state::<Updates>();
-    if u.restart_shown.swap(false, Ordering::SeqCst) {
-        if let Ok(m) = u.menu.lock() {
-            if let Some(m) = m.as_ref() {
-                let _ = m.menu.remove(&m.restart);
-            }
-        }
-    }
 }
 
 /// Ask "Restart to update now?" if update::ask_when says so.
@@ -565,7 +521,7 @@ fn hand_over(app: &AppHandle, running: &Version, version: &Version, file: &std::
     let shell = app.state::<Shell>();
     let exe = std::env::current_exe().map(crate::server::plain).map_err(|e| format!("this program's own path is unknown ({e})"))?;
     let system = system_dir().map_err(|e| format!("Windows' system folder is unknown ({e})"))?;
-    let line = update::watcher_line(&system, file, &exe, update::relaunch_args(windows::has_main(app)))?;
+    let line = update::watcher_line(&system, file, &exe, update::relaunch_args(windows::any_open(app)))?;
     match supervisor::stop_for_update(app) {
         Ok(done) => shell.log(&done),
         Err(e) => {

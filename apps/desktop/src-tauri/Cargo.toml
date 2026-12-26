@@ -1,6 +1,6 @@
 [package]
 name = "job-hound-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Job Hound desktop shell: starts the local server on a bundled Node and shows the web app"
 edition = "2021"
 rust-version = "1.94"
@@ -47,16 +47,19 @@ semver = "1"
 # alert() and confirm() in every page, the app's own included (see ask.rs).
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
-# Ends the server, and everything it started, when the shell dies.
+# Ends the server, and everything it started, when the shell dies (job.rs,
+# which lifts that again when the server has stopped by itself).
 win32job = "2.1"
 # "Start when I sign in": the user's own Run entry, written directly
 # (autostart.rs).
 windows-registry = "0.6"
 # Already in the tree: whether the process run.json names is still alive
 # (runfile.rs), ending what is left of the server's processes before an
-# update's installer replaces their files (server.rs), and Windows' own
-# system folder for the update's hand-over (updater.rs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation"] }
+# update's installer replaces their files, and telling a program with a
+# window (job.rs), whose window has the focus (windows.rs), which adapter is
+# Tailscale's (tailscale.rs), and Windows' own system folder for the update's
+# hand-over (updater.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 # Already in the tree: the same question off Windows (kill with signal 0).
 [target.'cfg(unix)'.dependencies]

@@ -14,7 +14,18 @@
 //! data:, javascript:, mailto:, the shell's own tauri pages, ...) is
 //! refused.
 //!
-//! The shell's own windows show only the shell's two pages.
+//! One address of the server's own origin is the shell's: `/desktop/connect`,
+//! where the walk-through's link for a second computer goes. The server has
+//! no such page. It is not loaded; the shell opens its connect page.
+//!
+//! A main window made for another computer's Job Hound (connect.rs) stays on
+//! that one address (remote_navigation). Other sites open in the default
+//! browser and downloads are saved as above, but nothing of this computer's
+//! server is there for it: no one-time link is ever made for it, `/open` is
+//! refused, `/desktop/connect` means nothing, and a new window on its own
+//! address is refused unless it is a download.
+//!
+//! The shell's own windows show only the shell's pages.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -33,6 +44,9 @@ pub enum Nav {
     /// The bare `/open` of the server's: refuse it, and send the window
     /// through a fresh one-time link instead.
     Ticket,
+    /// `/desktop/connect` of the server's: refuse it, and open the shell's
+    /// connect page.
+    Connect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,9 +58,14 @@ pub enum NewWindow {
     /// A page of the server's: open it in the default browser through a
     /// fresh one-time link.
     Ticket,
+    /// `/desktop/connect` of the server's: open the shell's connect page.
+    Connect,
     /// Refuse it.
     Refuse,
 }
+
+/// The path on the server's origin that means the shell's connect page.
+pub const CONNECT_PATH: &str = "/desktop/connect";
 
 /// http://127.0.0.1:<port>/
 pub fn server_url(port: u16) -> Url {
@@ -76,6 +95,8 @@ pub fn main_navigation(url: &Url, server: &Url) -> Nav {
     if same_origin(url, server) {
         if is_bare_open(url) {
             Nav::Ticket
+        } else if is_connect(url) {
+            Nav::Connect
         } else {
             Nav::Allow
         }
@@ -88,10 +109,42 @@ pub fn main_navigation(url: &Url, server: &Url) -> Nav {
 
 pub fn main_new_window(url: &Url, server: &Url) -> NewWindow {
     if same_origin(url, server) {
-        if url.scheme() == "blob" || url.query_pairs().any(|(k, _)| k == "download") {
+        if is_download(url) {
             NewWindow::Download
+        } else if is_connect(url) {
+            NewWindow::Connect
         } else {
             NewWindow::Ticket
+        }
+    } else if for_the_browser(url) {
+        NewWindow::Browser
+    } else {
+        NewWindow::Refuse
+    }
+}
+
+/// The main window's rule while it shows another computer's Job Hound, at
+/// `there`.
+pub fn remote_navigation(url: &Url, there: &Url) -> Nav {
+    if same_origin(url, there) {
+        if is_open(url) {
+            Nav::Refuse
+        } else {
+            Nav::Allow
+        }
+    } else if for_the_browser(url) {
+        Nav::Browser
+    } else {
+        Nav::Refuse
+    }
+}
+
+pub fn remote_new_window(url: &Url, there: &Url) -> NewWindow {
+    if same_origin(url, there) {
+        if !is_open(url) && is_download(url) {
+            NewWindow::Download
+        } else {
+            NewWindow::Refuse
         }
     } else if for_the_browser(url) {
         NewWindow::Browser
@@ -125,6 +178,26 @@ pub fn place_of(url: &Url, server: &Url) -> Option<String> {
 /// one-time link instead, which lets it in.
 fn is_bare_open(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.path() == "/open"
+}
+
+fn is_download(url: &Url) -> bool {
+    url.scheme() == "blob" || url.query_pairs().any(|(k, _)| k == "download")
+}
+
+/// `/open` and everything under it: how a server lets in the browsers of
+/// its own computer. Another computer's window has no business there.
+fn is_open(url: &Url) -> bool {
+    url.scheme() != "blob" && (url.path() == "/open" || url.path().starts_with("/open/"))
+}
+
+fn is_connect(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.path() == CONNECT_PATH
+}
+
+/// Whether `url` is one of the shell's own `pages` ("problem.html"), served
+/// from `local`: which page is calling a command (commands.rs).
+pub fn is_page(url: &Url, local: &Url, pages: &[&str]) -> bool {
+    url.scheme() == local.scheme() && same_origin(url, local) && url.path().strip_prefix('/').is_some_and(|p| pages.contains(&p))
 }
 
 /// The shell's own windows: only the shell's pages (`local` is their origin).
@@ -340,6 +413,129 @@ mod tests {
         for other in ["http://127.0.0.1:8788/open", "http://localhost:8787/open", "https://example.com/open"] {
             assert_eq!(main_navigation(&u(other), &server), Nav::Browser, "{other}");
         }
+    }
+
+    #[test]
+    fn the_walk_throughs_link_opens_the_connect_page_and_is_not_loaded() {
+        let server = server_url(8787);
+        for link in ["http://127.0.0.1:8787/desktop/connect", "http://127.0.0.1:8787/desktop/connect?x=1", "http://127.0.0.1:8787/desktop/connect#top"] {
+            assert_eq!(main_navigation(&u(link), &server), Nav::Connect, "{link}");
+            assert_eq!(main_new_window(&u(link), &server), NewWindow::Connect, "{link}");
+        }
+        for page in [
+            "http://127.0.0.1:8787/desktop/connect/",
+            "http://127.0.0.1:8787/desktop",
+            "http://127.0.0.1:8787/desktop/connected",
+            "http://127.0.0.1:8787/x/desktop/connect",
+            "http://127.0.0.1:8787/?/desktop/connect",
+            "blob:http://127.0.0.1:8787/desktop/connect",
+        ] {
+            assert_eq!(main_navigation(&u(page), &server), Nav::Allow, "{page}");
+        }
+        // On any other origin it is just another address.
+        for other in ["http://127.0.0.1:8788/desktop/connect", "http://localhost:8787/desktop/connect", "https://example.com/desktop/connect"] {
+            assert_eq!(main_navigation(&u(other), &server), Nav::Browser, "{other}");
+        }
+    }
+
+    const THERE: &str = "http://100.64.0.10:8787/";
+
+    #[test]
+    fn a_connected_window_stays_on_the_other_computers_address() {
+        let there = u(THERE);
+        for page in [
+            "http://100.64.0.10:8787/",
+            "http://100.64.0.10:8787/pair?code=123456",
+            "http://100.64.0.10:8787/pair",
+            "http://100.64.0.10:8787/#roles",
+            "http://100.64.0.10:8787/openx",
+            "blob:http://100.64.0.10:8787/0b9c-11",
+            // Nothing special there: a page that server does not have.
+            "http://100.64.0.10:8787/desktop/connect",
+        ] {
+            assert_eq!(remote_navigation(&u(page), &there), Nav::Allow, "{page}");
+        }
+        // Its port, its scheme, another name for it: other addresses. This
+        // computer's own server too.
+        for other in [
+            "http://100.64.0.10:8788/",
+            "http://100.64.0.10/",
+            "https://100.64.0.10:8787/",
+            "http://100.64.0.11:8787/",
+            "http://main-pc:8787/",
+            "http://100.64.0.10:8787@example.com/",
+            "http://127.0.0.1:8787/",
+            "http://localhost:8787/",
+            "https://example.com/jobs/1",
+        ] {
+            assert_eq!(remote_navigation(&u(other), &there), Nav::Browser, "{other}");
+        }
+        for never in [
+            "http://100.64.0.10:8787/open",
+            "http://100.64.0.10:8787/open?x=1",
+            "http://100.64.0.10:8787/open/",
+            "http://100.64.0.10:8787/open/1.2.3.4",
+            "file:///C:/Windows/System32/calc.exe",
+            "data:text/html,<b>x</b>",
+            "javascript:alert(1)",
+            "mailto:someone@example.com",
+            "about:blank",
+            "tauri://localhost/connect.html",
+            "http://tauri.localhost/connect.html",
+            "http://ipc.localhost/connect",
+            "blob:http://127.0.0.1:8787/abc",
+            "ms-settings:privacy",
+        ] {
+            assert_eq!(remote_navigation(&u(never), &there), Nav::Refuse, "{never}");
+        }
+        // The name is the address, not the number behind it.
+        let named = u("http://main-pc:8787/");
+        assert_eq!(remote_navigation(&u("http://main-pc:8787/x"), &named), Nav::Allow);
+        assert_eq!(remote_navigation(&u("http://MAIN-PC:8787/x"), &named), Nav::Allow);
+        assert_eq!(remote_navigation(&u(THERE), &named), Nav::Browser);
+    }
+
+    #[test]
+    fn a_connected_windows_new_windows() {
+        let there = u(THERE);
+        let at = |s: &str| remote_new_window(&u(s), &there);
+        assert_eq!(at("http://100.64.0.10:8787/api/documents/resume.docx?download=Resume.docx"), NewWindow::Download);
+        assert_eq!(at("blob:http://100.64.0.10:8787/abc"), NewWindow::Download);
+        // Anything else there is refused: the default browser has no pairing.
+        for refused in [
+            "http://100.64.0.10:8787/",
+            "http://100.64.0.10:8787/api/documents/shot.png",
+            "http://100.64.0.10:8787/open",
+            "http://100.64.0.10:8787/open?download=1",
+            "http://100.64.0.10:8787/open/1.2.3.4?download",
+            "http://100.64.0.10:8787/desktop/connect",
+            "file:///C:/x",
+            "javascript:void(0)",
+            "about:blank",
+            "http://tauri.localhost/connect.html",
+        ] {
+            assert_eq!(at(refused), NewWindow::Refuse, "{refused}");
+        }
+        assert_eq!(at("https://example.com/posting"), NewWindow::Browser);
+        assert_eq!(at("https://example.com/x?download=1"), NewWindow::Browser);
+        assert_eq!(at("http://127.0.0.1:8787/"), NewWindow::Browser);
+    }
+
+    #[test]
+    fn a_page_is_known_by_its_whole_address() {
+        for local in ["http://tauri.localhost/", "tauri://localhost/"] {
+            let local = u(local);
+            let page = |p: &str| local.join(p).unwrap();
+            assert!(is_page(&page("connect.html"), &local, &["connect.html"]));
+            assert!(is_page(&page("connect.html?x#y"), &local, &["unreachable.html", "connect.html"]));
+            assert!(!is_page(&page("problem.html"), &local, &["connect.html"]));
+            assert!(!is_page(&page("x/connect.html"), &local, &["connect.html"]));
+            assert!(!is_page(&page("connect.html/"), &local, &["connect.html"]));
+            assert!(!is_page(&page("connect.html"), &local, &[]));
+            assert!(!is_page(&u("http://100.64.0.10:8787/connect.html"), &local, &["connect.html"]));
+            assert!(!is_page(&u("http://127.0.0.1:8787/connect.html"), &local, &["connect.html"]));
+        }
+        assert!(!is_page(&u("blob:http://tauri.localhost/connect.html"), &u("http://tauri.localhost/"), &["connect.html"]));
     }
 
     #[test]

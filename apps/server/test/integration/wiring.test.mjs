@@ -9,6 +9,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import tls from "node:tls";
 
 import {
   createApp, waitLimitMsFrom, createHttpServer,
@@ -188,6 +189,25 @@ describe("what ctx carries", () => {
       removeDir(dataDir);
     }
   });
+});
+
+test("that fetch believes the certificates the computer trusts too, from the first request on and not at start", async t => {
+  const did = [];
+  t.mock.method(tls, "getCACertificates", kind => [kind]);
+  t.mock.method(tls, "setDefaultCACertificates", list => { did.push(list); });
+  t.mock.method(globalThis, "fetch", async url => { did.push(url); return new Response("ok"); });
+  const dataDir = tempDir();
+  const app = await createApp({ dataDir, port: 0, env: {}, runtime: fakeRuntime(), scheduler: false, log: () => {} });
+  try {
+    await app.start();
+    assert.deepEqual(did, []);
+    assert.equal(await (await app.ctx.fetch("https://jobs.example.com/1")).text(), "ok");
+    await app.ctx.fetch("https://jobs.example.com/2");
+    assert.deepEqual(did, [["default", "system"], "https://jobs.example.com/1", "https://jobs.example.com/2"]);
+  } finally {
+    await app.stop();
+    removeDir(dataDir);
+  }
 });
 
 describe("start-up output", () => {

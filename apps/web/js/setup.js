@@ -277,7 +277,7 @@ export function createFactorEditor({ setup, catalog, onChange, showKeys = true }
     const name = esc(b.label);
     if (!b.switchable) {
       return `<div class="ferow fixed"><span class="fealways">Always on</span><span class="fetext"><b>${name}</b>` +
-        `<span class="femean" id="fe-mean-${b.key}">${esc(MEANING[b.key] || "")} Always on; weigh it at 0 in ⚖ Priorities if it shouldn't count.</span></span></div>`;
+        `<span class="femean" id="fe-mean-${b.key}">${esc(MEANING[b.key] || "")} Always on; weigh it at 0 in Priorities if it shouldn't count.</span></span></div>`;
     }
     const isOn = !off.includes(b.key);
     return `<div class="ferow"><input type="checkbox" id="fe-on-${b.key}" data-fe="on" data-key="${b.key}"${isOn ? " checked" : ""} aria-describedby="fe-mean-${b.key}">` +
@@ -357,8 +357,8 @@ export function createFactorEditor({ setup, catalog, onChange, showKeys = true }
     }).join("");
     const dis = full() ? " disabled" : "";
     const adds = `<div class="feadd">
-      <button class="btn" type="button" id="fe-add-place" data-fe="add-place"${dis}>＋ Add something you want nearby</button>
-      <button class="btn" type="button" id="fe-add-manual" data-fe="add-manual"${dis}>＋ Add a factor you score yourself</button></div>
+      <button class="btn" type="button" id="fe-add-place" data-fe="add-place"${dis}>Add something you want nearby</button>
+      <button class="btn" type="button" id="fe-add-manual" data-fe="add-manual"${dis}>Add a factor you score yourself</button></div>
       ${full() ? `<p class="hint">${limits.customFactors} factors of your own, the most Job Hound keeps. Remove one to add another.</p>` : ""}`;
     return `<div class="fe"><p class="hint">Switch off what doesn't matter to you: Job Hound stops researching it and leaves it out of the match.</p>${groups}${adds}${form ? formHTML() : ""}</div>`;
   }
@@ -755,20 +755,20 @@ export async function openSetupPanel({ back } = {}) {
   try { await refreshSetup(); } catch { /* the copy this browser keeps */ }
   if (!stillShown()) return;   // closed (or replaced) while loading
   const s = getSetup();
-  const backBtn = typeof back === "function" ? `<button class="btn ghost" type="button" id="su-back">← ⚙ Agent</button>` : "";
+  const backBtn = typeof back === "function" ? `<button class="btn ghost" type="button" id="su-back">Agent</button>` : "";
   const actions = `<p class="suerr" id="su-err" role="alert"></p>
     <div class="modalactions">${backBtn}<button class="btn primary" type="button" data-action="close-modal">Close</button></div>`;
   const links = `<div class="susection"><h3>The work you want, where, and the AI</h3>
-      <p class="hint">Job titles, pay, places and the citizenship question are in your profile. The AI Job Hound uses and your resume are in ⚙ Agent.</p>
-      <div class="agrow"><button class="btn" type="button" id="su-profile">👤 Open your profile</button>${backBtn ? "" : `<button class="btn" type="button" id="su-agent">⚙ Open Agent</button>`}</div></div>`;
-  const saveFile = `<button class="btn" type="button" id="su-save">↓ Save a setup file</button>`;
+      <p class="hint">Job titles, pay, places and the citizenship question are in your profile. The AI Job Hound uses and your resume are in Agent.</p>
+      <div class="agrow"><button class="btn" type="button" id="su-profile">Open your profile</button>${backBtn ? "" : `<button class="btn" type="button" id="su-agent">Open Agent</button>`}</div></div>`;
+  const saveFile = `<button class="btn" type="button" id="su-save">Save a setup file</button>`;
 
   if (!computer) {
     // A window on the computer that Job Hound no longer lets in cannot tell it
-    // is on the computer: it is told how to get back in, not that it is a phone.
+    // is on the computer: it is told how to get back in, not that it is another device.
     const note = connectionState() === "locked"
       ? `${NOT_LET_IN_HERE} Below is the setup as this browser last saw it.`
-      : "The setup can only be changed on the computer Job Hound runs on, not from a phone. This is what it is set to.";
+      : "The setup can only be changed on the computer Job Hound runs on, not from this device. This is what it is set to.";
     modal(`<h2 id="su-h" tabindex="-1">Setup</h2>
       <p class="agnote">${note}</p>
       <div id="su-status">${statusHTML()}</div>
@@ -793,7 +793,7 @@ export async function openSetupPanel({ back } = {}) {
     <div class="susection"><h3>Setup file</h3>
       <p class="hint">Keep your choices in a file, or load one saved on another computer (an export file works too). Loading one replaces your factors, housing and employers with the file's; Job Hound checks it first.</p>
       <div class="agrow">${saveFile}
-        <button class="btn" type="button" id="su-load">↑ Load a setup file</button>
+        <button class="btn" type="button" id="su-load">Load a setup file</button>
         <input type="file" id="su-file" accept=".json,application/json" aria-label="Setup file to load" hidden>
         <span class="hint" id="su-filemsg" role="status"></span></div></div>
     ${links}${actions}`, { wide: true });

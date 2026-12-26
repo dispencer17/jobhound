@@ -1,7 +1,9 @@
 // The problem page. The shell puts what went wrong in window.__JH_PROBLEM__
-// ({ message, lines }) before this page loads; it is shown as text only.
-// The three buttons are the only shell commands this page (and only the
-// shell's own pages) may call: retry, open_log_folder, quit.
+// ({ message, lines, own }) before this page loads; it is shown as text only.
+// `own`: the shell's settings cannot be read, so this computer's own list is
+// offered too.
+// The buttons are the only shell commands this page (and only the shell's own
+// pages) may call: retry, use_this_computer, open_log_folder, quit.
 "use strict";
 
 (function () {
@@ -14,6 +16,8 @@
   } else {
     $("lines").textContent = "(the server wrote nothing)";
   }
+
+  $("own").hidden = problem.own !== true;
 
   const call = async (command, busy) => {
     const ipc = window.__TAURI_INTERNALS__;
@@ -33,6 +37,7 @@
     $("retry").disabled = true;
     call("retry", "Trying again…");
   });
+  $("own").addEventListener("click", () => call("use_this_computer"));
   $("logs").addEventListener("click", () => call("open_log_folder"));
   $("quit").addEventListener("click", () => call("quit", "Quitting…"));
 })();

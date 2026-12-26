@@ -14,7 +14,7 @@
 /** Where the app keeps the user's documents, for the sentences that send the
  *  user there (a missing, locked or unreadable resume). One name, so the
  *  pipelines can't drift from the app's own heading. */
-export const DOCUMENTS_PLACE = "⚙ Agent → Resume & CV";
+export const DOCUMENTS_PLACE = "Agent → Documents";
 
 // Only these kinds read or upload the user's documents. Everything else
 // (adding a role, cleanup, search) would only be carrying megabytes around.

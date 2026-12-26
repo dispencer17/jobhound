@@ -1,4 +1,4 @@
-import { esc } from "./util.js";
+import { esc, copyText, COPY_UNAVAILABLE, rowFocus } from "./util.js";
 import { glossaryEntries } from "./glossary.js";
 import { activeFactors, getSetup } from "./setup-store.js";
 
@@ -71,18 +71,26 @@ export function onModalReplaced(fn) { guard = typeof fn === "function" ? fn : nu
 // dialog that loads something asks it before drawing the rest, so one the user
 // closed while it said "Loading…" doesn't come back.
 let shown = 0;
+let refocus = null;     // finds the opener's row again when a redraw replaced it
+let pending = null;     // settles the confirmation that is open, however it goes away
+const settle = () => { const f = pending; pending = null; if (f) f(); };
+// The page behind a dialog takes no clicks and is not read out.
+const setBehind = inert => document.querySelectorAll?.("body > *:not(.overlay):not(.toast):not(.agtoast):not(script)")
+  ?.forEach(x => { x.inert = inert; });
 export function modal(html, { wide = false } = {}) {
   const g = guard;
   guard = null;
   if (g) { try { g(); } catch { /* the new dialog opens anyway */ } }
   const b = box();
+  settle();                                    // a dialog replacing a confirmation cancels it
   const ov = overlay();
-  if (!ov.classList.contains("open")) opener = document.activeElement || null;
+  if (!ov.classList.contains("open")) { opener = document.activeElement || null; refocus = rowFocus(opener); }
   const named = labelled(String(html));
   b.className = "modal" + (wide ? " wide" : "");
   b.innerHTML = named.html;
   if (named.id) b.setAttribute("aria-labelledby", named.id); else b.removeAttribute("aria-labelledby");
   ov.classList.add("open");
+  setBehind(true);
   if (!trapping && typeof document.addEventListener === "function") { document.addEventListener("keydown", onTrapKey); trapping = true; }
   const f = b.querySelector("input:not([type=hidden]):not([type=radio]):not([type=checkbox]),textarea,select,button");
   if (f) f.focus();
@@ -94,13 +102,16 @@ export function closeModal() {
   shown++;
   overlay().classList.remove("open");
   box().innerHTML = "";
-  const back = opener;
-  opener = null;
-  if (back && back.isConnected !== false && typeof back.focus === "function") back.focus();
+  setBehind(false);
+  const back = opener, find = refocus;
+  opener = refocus = null;
+  if (back && back.isConnected !== false && typeof back.focus === "function") back.focus({ preventScroll: true });
+  else if (back) find?.();                     // the row was redrawn or removed meanwhile
+  settle();
 }
 
-// Promise-based replacement for window.confirm — keyboard and touch friendly,
-// styled like the rest of the app.
+// Resolves false however it is dismissed: Cancel, Escape, the backdrop, or
+// another dialog taking its place.
 export function confirmModal(title, message, confirmLabel = "Confirm") {
   return new Promise(resolve => {
     modal(`<h2>${esc(title)}</h2><p>${esc(message)}</p>
@@ -108,8 +119,9 @@ export function confirmModal(title, message, confirmLabel = "Confirm") {
         <button class="btn ghost" data-action="close-modal">Cancel</button>
         <button class="btn primary" id="confirmok">${esc(confirmLabel)}</button>
       </div>`);
-    box().querySelector("#confirmok").addEventListener("click", () => { closeModal(); resolve(true); });
-    box().querySelector('[data-action="close-modal"]').addEventListener("click", () => { closeModal(); resolve(false); });
+    let ok = false;
+    pending = () => resolve(ok);
+    box().querySelector("#confirmok").addEventListener("click", () => { ok = true; closeModal(); });
   });
 }
 
@@ -123,13 +135,12 @@ export function alertModal(title, message) {
 export function savePresetModal(existing, max) {
   const names = (existing || []).map(p => `<option value="${esc(p.name)}"></option>`).join("");
   const n = (existing || []).length;
-  modal(`<h2>Save priorities as a preset</h2>
-    <p>Keeps the sliders exactly as they are now under a name you choose, next to the built-in presets. Saving under an existing name updates that preset. Any phone you pair sees your presets too.</p>
+  modal(`<h2>Save preset</h2>
     <label class="noteslabel" for="presetName">Preset name</label>
-    <input class="edit" id="presetName" list="presetNames" maxlength="32" placeholder="e.g. Close to home, Startup gamble, Stay-put" autocomplete="off">
+    <input class="edit" id="presetName" list="presetNames" maxlength="32" autocomplete="off">
     <datalist id="presetNames">${names}</datalist>
-    <p class="hint" id="presetErr" style="color:var(--bad)"></p>
-    <p class="hint">${n} of ${max} saved${n ? ": " + esc(existing.map(p => p.name).join(" · ")) : ""}.</p>
+    <p class="hint" id="presetErr" role="alert"></p>
+    ${n ? `<p class="hint">Using an existing name replaces that preset.</p>` : ""}
     <div class="modalactions">
       <button class="btn ghost" data-action="close-modal">Cancel</button>
       <button class="btn primary" id="presetSave">Save preset</button>
@@ -151,21 +162,17 @@ export function importModal() {
 export function helpModal() {
   // The general terms and the user's own (from their setup).
   const gloss = glossaryEntries().map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
-  modal(`<h2>📖 Help &amp; getting started</h2>
-    <div class="help-h">🚀 Get started</div>
+  modal(`<h2>Help and glossary</h2>
     <ol class="steps">
-      <li><b>Choose the AI your agent uses.</b><span class="d">In <span class="key">⚙ Agent</span>, <b>AI providers &amp; models</b> lists the AI programs Job Hound found on your computer (Claude, ChatGPT's Codex, Gemini) and whether each is ready. Pick one model for everything, or a different one for finding, scoring, tailoring or applying. Each runs on your own plan with that provider.</span></li>
-      <li><b>Tell your agent what you want.</b><span class="d"><span class="key">👤 Profile</span>: the titles, skills, places and pay it searches for, and your hard nos. <span class="key">⚙ Agent</span>: upload your resume and CV (a .docx is best), switch on the search and choose how often it runs.</span></li>
-      <li><b>Set your priorities.</b><span class="d">Open <span class="key">⚖ Priorities</span> and drag each factor 0–10, or pick a preset. <span class="key">💾 Save as…</span> keeps your own mix under a name.</span></li>
-      <li><b>Browse &amp; compare.</b><span class="d">Each role shows a 0–100 match. Click a role to expand it; hover a factor for its reasoning and 🔗 source. Try <span class="key">▦ Table view</span>, tick roles to <span class="key">⇄ Compare</span>, or <span class="key">✎ Edit scores</span> to rate factors yourself.</span></li>
-      <li><b>Apply with your agent.</b><span class="d">In any role, <span class="key">🚀 Apply with agent</span> tailors your documents, fills in the application in a browser on your computer, and stops for your approval before it submits. <span class="key">📝 Tailor documents</span> does just the documents. Your agent changes emphasis only — anything it can't back with your resume, CV or your own answers is removed before you see it — and it tells you plainly when a role looks like a long shot. Choices you make often can become defaults in <span class="key">⚙ Agent</span>.</span></li>
-      <li><b>Answer what it asks.</b><span class="d">Its questions, documents to review, filled forms to approve, and roles it couldn't decide on all collect in <span class="key">Needs your input</span>. Answers about your skills are remembered, so it never asks twice.</span></li>
-      <li><b>Keep the list tidy.</b><span class="d"><span class="key">🧹 Clean up</span> suggests roles to archive, from how much attention each gets (opens, posting clicks, notes, stars), plus fit, age and deadlines. Archived roles can be restored any time.</span></li>
-      <li><b>Track your search.</b><span class="d">Status, notes, deadlines, stars and contacts save as you go. <span class="key">⋯ More</span> has export and import for backups.</span></li>
-      <li><b>Use it on your phone (optional).</b><span class="d">In <span class="key">⚙ Agent</span> on your computer, turn on <b>Phone access</b> and choose <b>Pair a phone</b>. On the phone, scan the QR code it shows, or open the address it shows and enter the 6-digit code. The phone then sees and changes the same tracker, and you can remove it there at any time.</span></li>
+      <li><b>Agent</b><span class="d">Under <b>AI providers &amp; models</b>, choose the AI program your agent uses (Claude Code, OpenAI's Codex or Google's Antigravity). It runs on your own plan. Upload your resume and CV as .docx, set how often it searches, and choose what it asks before applying.</span></li>
+      <li><b>Profile</b><span class="d">Titles, skills, places and pay the agent searches for, and what to skip.</span></li>
+      <li><b>Priorities</b><span class="d">Weight each factor from 0 to 10. Match is the average of a role's 1–10 scores under those weights, out of 100.</span></li>
+      <li><b>Apply with agent</b><span class="d">Tailors your documents, fills in the form in a browser on your computer, and waits for your approval before submitting. It only uses facts from your documents and answers.</span></li>
+      <li><b>Needs your input</b><span class="d">Questions, documents to review, filled forms to approve, and roles the agent couldn't decide on.</span></li>
+      <li><b>Your phone or another computer</b><span class="d">In Agent, on the computer Job Hound runs on, switch on <b>Phones and other computers</b> and choose <b>Pair a device</b>. On a phone, scan the QR code, or open the address and enter the 6-digit code. On another computer with Job Hound, choose <b>Connect to another computer…</b> in the menu of its icon by the clock.</span></li>
     </ol>
-    <p class="hint">Job Hound runs on your own computer: your roles, documents and settings are kept there, and nothing needs an account. Your agent's work (searching, tailoring, applying) runs there too, with the AI you chose, so Job Hound must be running for it; anything you ask for while it isn't waits until it is. A search starts when one is due and Job Hound is running.</p>
-    <div class="help-h second">📌 Glossary</div>
+    <p class="hint">Job Hound runs on your own computer: your roles, documents and settings stay there, and nothing needs an account. Your agent works there too, so anything you ask for while Job Hound is closed waits until it is open. Check pay and posting status on the employer's page before you act on them.</p>
+    <h3 style="margin-top:20px">Glossary</h3>
     <dl class="gloss">${gloss}</dl>
     <div class="modalactions"><button class="btn primary" data-action="close-modal">Close</button></div>`);
 }
@@ -257,43 +264,21 @@ Score guide: higher=better for every field${guide.length ? ` (${guide.join(", ")
 
 export function researchPromptModal(profile) {
   const tmpl = researchPrompt(profile);
-  modal(`<h2>Paste-and-go research prompt</h2><p>Copy this, open a new chat with the AI you use, paste it with a job link, then bring the JSON back here via <b>↑ Import</b>.</p>
+  modal(`<h2>Research prompt</h2><p>Paste this into a chat with the AI you use, with a job link. Bring the JSON back with More, Import data.</p>
     <textarea id="tmpl" rows="12" readonly>${esc(tmpl)}</textarea>
     <p class="hint" id="copynote" role="status"></p>
     <div class="modalactions">
       <button class="btn ghost" data-action="close-modal">Close</button>
-      <button class="btn primary" id="copytmpl">⧉ Copy</button>
+      <button class="btn primary" id="copytmpl">Copy</button>
     </div>`);
   const btn = box().querySelector("#copytmpl");
   btn.addEventListener("click", async () => {
     const field = document.getElementById("tmpl");
     const copied = await copyText(field.value, { field });
-    if (copied) btn.textContent = "✓ Copied";
+    if (copied) btn.textContent = "Copied";
     const note = document.getElementById("copynote");
     if (note) note.textContent = copied ? "" : COPY_UNAVAILABLE;
   });
 }
 
-export const COPY_UNAVAILABLE = "This browser won't let Job Hound copy for you here. The text is selected: copy it yourself (press and hold it on a phone, or Ctrl+C).";
-
-/**
- * Copy text to the clipboard. Resolves true when it was copied.
- * navigator.clipboard exists only on a secure page (https, or localhost on
- * the computer itself); a phone on a plain http address doesn't have it. Then
- * the field is selected and the browser's older copy command is tried, and
- * if that fails too the text stays selected so the user can copy it.
- */
-export async function copyText(text, { field = null, clipboard = globalThis.navigator?.clipboard, doc = globalThis.document } = {}) {
-  if (clipboard && typeof clipboard.writeText === "function") {
-    try { await clipboard.writeText(text); return true; } catch { /* not allowed here: fall back */ }
-  }
-  if (field && typeof field.select === "function") {
-    try {
-      if (typeof field.focus === "function") field.focus();
-      field.select();
-      if (typeof field.setSelectionRange === "function") field.setSelectionRange(0, String(field.value ?? "").length);
-      if (doc && typeof doc.execCommand === "function" && doc.execCommand("copy")) return true;
-    } catch { /* no copy command in this browser */ }
-  }
-  return false;
-}
+export { copyText, COPY_UNAVAILABLE };

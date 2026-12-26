@@ -24,9 +24,11 @@ import { createDocuments } from "./core/documents.mjs";
 import { createEvents } from "./core/events.mjs";
 import { createEngine } from "./tasks/engine.mjs";
 import { createInternal } from "./http/routes/internal.mjs";
-import { applyProviderConfig } from "./http/routes/providers.mjs";
+import { applyProviderConfig, followProviderConfig } from "./http/routes/providers.mjs";
 import { createHandler } from "./http/server.mjs";
+import { readWebBuild } from "./http/web-build.mjs";
 import { guardFetch } from "./domain/net.mjs";
+import { createProviderSetup } from "./domain/provider-setup.mjs";
 
 export const DEFAULT_PORT = 8787;
 
@@ -82,6 +84,19 @@ export function createHttpServer(handler) {
 // fetch every pipeline gets is wrapped in the same guard too, so a pipeline
 // that one day calls ctx.fetch directly is held to the same rules. One rule
 // set, not two that drift apart.
+
+// The real network for them. An antivirus or an office network that inspects
+// https shows its own certificate for every site, which the computer trusts and
+// Node does not: without this no posting or job board would open there. Asked
+// for with the first request, not at start: reading the computer's list takes
+// some 40 ms.
+function systemFetch() {
+  const real = globalThis.fetch;
+  return async (url, init) => {
+    (await import("@job-hound/agent-runtime")).trustSystemCertificates();
+    return real(url, init);
+  };
+}
 
 // The helpers' base URL goes on ctx.internal under both names the apply
 // pipeline may read. A property the internal routes already compute (a
@@ -218,9 +233,9 @@ export async function createApp(opts = {}) {
     // Hound, so the phones are paired again too: before the key, any account
     // on this computer could pair a phone of its own.
     if (localKey.made !== "read") {
-      const phones = store.listDevices();
-      for (const d of phones) store.revokeDevice(d.id);
-      if (phones.length) log(`${phones.length} paired phone(s) must be paired again: Job Hound made a new key for this data folder.`);
+      const devices = store.listDevices();
+      for (const d of devices) store.revokeDevice(d.id);
+      if (devices.length) log(`${devices.length} paired device(s) must be paired again: Job Hound made a new key for this data folder.`);
     }
 
     // opts.auth is the one way round these checks, and only tests use it
@@ -237,14 +252,19 @@ export async function createApp(opts = {}) {
 
     ctx = {
       paths, store, documents, events, engine, runtime, llm, log, now,
+      // Installing, updating and signing in to the AI programs.
+      providerSetup: createProviderSetup({ runtime, events, now, scriptDir: path.join(paths.tmp, "setup") }),
       // A fetch handed in (a test's stub) is used as it is. The real one only
       // reaches public web sites (domain/net.mjs guardFetch).
-      fetch: typeof opts.fetch === "function" ? opts.fetch : guardFetch(globalThis.fetch),
+      fetch: typeof opts.fetch === "function" ? opts.fetch : guardFetch(systemFetch()),
       internal,
       // Also on ctx, because the routes need them: the task kinds
       // that can be started, the importer, who is asking, phone access, and
       // the version /api/health reports.
       pipelines, importLegacy, auth, remote: null, version: readVersion(),
+      // Which build of the web app is in the web folder now (GET /api/health):
+      // asked each time, since the files can be replaced while this runs.
+      webBuild: () => readWebBuild(webRoot),
       // How long the apply agent's questions wait for the candidate.
       applyWaitLimitMs,
       // Proves which data folder this server uses (GET /api/health?proof=).
@@ -266,7 +286,7 @@ export async function createApp(opts = {}) {
       // Which providers are on, and where their programs are, is a setting.
       // The runtime has to follow it however it was changed — the providers
       // route, an import, or a restore.
-      if (row?.key === "providers") applyProviderConfig(runtime, row.payload);
+      if (row?.key === "providers") followProviderConfig(ctx, row.payload);
     });
     engine.on("task", summary => {
       events.publish("task", summary);
@@ -363,7 +383,7 @@ export async function createApp(opts = {}) {
 
     if (ctx.remote) {
       try { await ctx.remote.apply(); }
-      catch (err) { log(`remote: phone access could not be set up: ${err?.message || err}`); }
+      catch (err) { log(`remote: access from phones and other computers could not be set up: ${err?.message || err}`); }
     }
     try { await scheduler?.start?.(); }
     catch (err) { log(`scheduler: could not start: ${err?.message || err}`); }
@@ -403,6 +423,10 @@ export async function createApp(opts = {}) {
 
       await step("the scheduler", () => scheduler?.stop?.());
 
+      // An installer or a sign-in must not outlive Job Hound. Stopped now and
+      // waited for below, so that its few seconds and the tasks' run together.
+      const setups = step("the AI programs' setup", () => ctx.providerSetup.close());
+
       // A pipeline left running would keep a browser or an AI program alive
       // and then write to a closed database. Each is told why and cancelled,
       // and given a moment to wind down. One that does not make it is stored
@@ -425,6 +449,7 @@ export async function createApp(opts = {}) {
           await sleep(20);
         } while (Date.now() < deadline);
       });
+      await setups;
 
       // Every task's last state is written now, and the events still waiting
       // for their window are sent — while the app windows are still there to
@@ -432,7 +457,7 @@ export async function createApp(opts = {}) {
       await step("the task engine", () => ctx.engine.flush());
       // Open event streams never end by themselves and would hold the listeners open.
       await step("the live feed", () => ctx.events.close());
-      await step("phone access", () => ctx.remote?.close?.());
+      await step("the listeners for phones and other computers", () => ctx.remote?.close?.());
       await step("the listener", async () => {
         const open = [server, loopback];
         server = loopback = null;

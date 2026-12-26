@@ -14,7 +14,7 @@ globalThis.localStorage = {
   setItem: (k, v) => store.set(k, String(v)),
   removeItem: k => store.delete(k)
 };
-globalThis.document = { getElementById: () => null };
+globalThis.document = { getElementById: () => null, addEventListener: () => {} };
 
 const st = await import("../web/js/state.js");
 const { on } = await import("../web/js/util.js");
@@ -45,7 +45,7 @@ test("an exported file imports again, and everything in it is queued for saving 
   const file = JSON.parse(st.exportBlob());
   // The setup travels too (null here: none was saved); ↑ Import hands it to
   // Job Hound's own check (events.js), not to applyImport.
-  assert.deepEqual(Object.keys(file).sort(), ["jobs", "presets", "schemaVersion", "seedVersion", "setup", "weights"]);
+  assert.deepEqual(Object.keys(file).sort(), ["jobs", "people", "presets", "schemaVersion", "seedVersion", "setup", "weights"]);
 
   // As if in another browser: no roles here, nothing waiting to be saved.
   st.restoreOriginals();

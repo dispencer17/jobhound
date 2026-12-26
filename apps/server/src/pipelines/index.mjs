@@ -13,6 +13,8 @@ import { tailorPipeline } from "./tailor.mjs";
 import { cleanupPipeline } from "./cleanup.mjs";
 import { applyPipeline } from "./apply.mjs";
 import { searchPipeline } from "./search.mjs";
+import { peoplePipeline } from "./people.mjs";
+import { signalsPipeline } from "./signals.mjs";
 
 export const PIPELINES = Object.freeze({
   addrole: addRolePipeline,
@@ -20,4 +22,6 @@ export const PIPELINES = Object.freeze({
   cleanup: cleanupPipeline,
   apply: applyPipeline,
   search: searchPipeline,
+  people: peoplePipeline,
+  signals: signalsPipeline,
 });

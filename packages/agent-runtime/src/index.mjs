@@ -37,6 +37,8 @@ export {
   cleanEnv,
   cmdShimTarget
 } from "./binary.mjs";
+export { SETUP_ACTIONS, SETUP_REASONS } from "./setup.mjs";
+export { trustSystemCertificates } from "./certificates.mjs";
 export { JsonRpcStdioClient, JsonRpcError } from "./transport/jsonrpc-stdio.mjs";
 export {
   createAcpAdapter,

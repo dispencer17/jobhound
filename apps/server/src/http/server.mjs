@@ -31,7 +31,7 @@ import { routes as postingRoutes } from "./routes/postings.mjs";
 import { createOpenRoute, lockedPage, PAGE_POLICY } from "./routes/open.mjs";
 
 const NOTHING_HERE = "There is nothing at that address.";
-const NOT_PAIRED = "This device is not paired with Job Hound yet. Open Job Hound on your computer, choose Phone access, and enter the code it shows.";
+const NOT_PAIRED = "This device is not paired with Job Hound yet. On the computer Job Hound runs on, open Agent → Phones and other computers, choose Pair a device, and enter the code it shows here.";
 const LOCKED = "Job Hound on this computer only answers browsers and programs it let in. Open it from the Job Hound app, or run npm run open where it was started.";
 
 // The answer to a browser that checks a service worker it holds for this

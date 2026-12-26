@@ -1,12 +1,13 @@
-// ⚙ Agent panel — everything about the user's agent in one place:
+// Agent panel — everything about the user's agent in one place:
 //   · one status line: Job Hound on the user's computer, and which AI model
 //     each step uses
 //   · "Applying for you" defaults + the details forms are filled with
 //   · resume / CV uploads, and which file is which
 //   · what the user has told the agent about their skills
 //   · the search: on/off, how often, Run now, recent runs
-//   · AI providers & models (providers.js), then Phone access (phone.js), last
-//   · advanced: the raw search-profile JSON (👤 Profile is the friendly editor)
+//   · AI providers & models (providers.js), then Phones and other computers
+//     (phone.js), last
+//   · advanced: the raw search-profile JSON (Profile is the friendly editor)
 // All of it lives in Job Hound on the user's computer (its settings and its
 // documents folder), so every window — the computer's own browser or a paired
 // phone — shows the same thing.
@@ -99,11 +100,11 @@ export function modelsText(models) {
  *  due but held back because no AI model can be reached — the server's own
  *  sentence saying so (health `schedule.needsModel` / `schedule.reason`). */
 export function statusHTML(av) {
-  if (!av?.ok) return `<p class="agbridge off">○ ${unavailableSentence(av?.reason)}</p>`;
+  if (!av?.ok) return `<p class="agbridge off">${unavailableSentence(av?.reason)}</p>`;
   const h = av.health || {};
   const t = isObj(h.tasks) ? h.tasks : null;
   const held = isObj(h.schedule) && h.schedule.needsModel === true && typeof h.schedule.reason === "string" && h.schedule.reason;
-  return `<p class="agbridge on">● Job Hound on your computer is running${h.version ? ` — v${esc(h.version)}` : ""}${t ? ` · ${Number(t.running) || 0} working, ${Number(t.waiting) || 0} waiting on you` : ""} · ${esc(modelsText(h.models))}</p>` +
+  return `<p class="agbridge on">Job Hound is running${h.version ? `, v${esc(h.version)}` : ""}${t ? ` · ${Number(t.running) || 0} working, ${Number(t.waiting) || 0} waiting on you` : ""} · ${esc(modelsText(h.models))}</p>` +
     (held ? `<p class="hint warn">${esc(h.schedule.reason)}</p>` : "") +
     (h.dataDir ? `<p class="hint">Your data is kept on this computer in <code>${esc(h.dataDir)}</code> — tailored documents in its <code>documents/tailored</code> folder.</p>` : "");
 }
@@ -114,7 +115,7 @@ export function statusHTML(av) {
 // costs one sentence in its place, never the panel (or the app).
 const SECTIONS = [
   { key: "providers", file: "./providers.js", name: "providersSection", title: "AI providers & models" },
-  { key: "phone", file: "./phone.js", name: "phoneSection", title: "Phone access" }
+  { key: "phone", file: "./phone.js", name: "phoneSection", title: "Phones and other computers" }
 ];
 const brokenSectionHTML = title =>
   `<div class="agsection"><h3>${esc(title)}</h3><p class="hint">This part of the panel couldn't be shown. Close the panel and open it again to retry.</p></div>`;
@@ -170,7 +171,7 @@ export function searchView(t) {
   if (t.state === "running" || t.state === "waiting") return { lines, active: true, html: "Running… (this takes a few minutes)" };
   const message = String(t.result?.message || "");
   if (t.state === "done" && t.result?.ok === false) return { lines, active: false, html: `<b class="warn">Search skipped.</b> ${esc(message)}` };
-  if (t.state === "done") return { lines, active: false, html: `<b class="good">✓ Search finished.</b> ${esc(message)} Reopen this panel to see it in Recent runs.` };
+  if (t.state === "done") return { lines, active: false, html: `<b class="good">Search finished.</b> ${esc(message)} Reopen this panel to see it in Recent runs.` };
   if (t.state === "cancelled") return { lines, active: false, html: "The search was cancelled." };
   return { lines, active: false, html: `<b class="bad">The search failed.</b> ${esc(t.error || "No reason was given.")}` };
 }
@@ -216,12 +217,12 @@ function followSearch(task) {
 
 // ---------- open ----------
 // `opts.section` ("providers" or "phone") scrolls to that section once it is
-// drawn (the setup walk-through's AI step opens the panel there). The ⚙ Agent
+// drawn (the setup walk-through's AI step opens the panel there). The Agent
 // button passes its click event, which has no such field.
 export async function openAgentPanel(opts) {
   const section = opts && typeof opts === "object" && typeof opts.section === "string" ? opts.section : "";
-  modal(`<h2>⚙ Your agent</h2>
-    <div id="agentbody"><p class="hint">Loading…</p></div>
+  modal(`<h2>Agent</h2>
+    <div id="agentbody" aria-label="Agent settings"><p class="hint">Loading…</p></div>
     <div class="modalactions"><button class="btn primary" data-action="close-modal">Close</button></div>`, { wide: true });
   followToken++;   // a search followed by an earlier opening stops updating
 
@@ -261,7 +262,7 @@ export async function openAgentPanel(opts) {
  *  here can do. */
 export function loadFailedHTML(err) {
   const why = err?.locked ? unavailableSentence("locked")
-    : `${esc(err?.message || String(err))}${err?.needsPairing ? ` <a href="${PAIR_URL}">Pair this phone</a>.` : ""}`;
+    : `${esc(err?.message || String(err))}${err?.needsPairing ? ` <a href="${PAIR_URL}">Pair this device</a>.` : ""}`;
   return `<div class="agnote bad"><b>Couldn't load agent settings.</b> ${why}</div>`;
 }
 
@@ -280,7 +281,7 @@ function fileRow(f, prefs) {
     ${docx ? "" : `<span class="fmeta warn" title="Tailoring edits a .docx in place; other formats can only be sent as they are">not .docx</span>`}
     <span class="fmeta">${esc(kb)}</span>
     <select class="fsel" data-action="filerole" data-name="${esc(f.name)}" aria-label="Use ${esc(f.name)} as">
-      <option value="">—</option>
+      <option value="">Other</option>
       <option value="resume" ${role === "resume" ? "selected" : ""}>My resume</option>
       <option value="cv" ${role === "cv" ? "selected" : ""}>My CV</option>
     </select>
@@ -318,18 +319,18 @@ function prefsHTML(p) {
       <label>Cover letter ${sel("pfCover", p.cover, [["ask", "Ask each time"], ["yes", "Always write one"], ["no", "Never"]])}</label>
       <label>Tailor my CV too ${sel("pfCv", p.includeCv, [["ask", "Ask each time"], ["yes", "Yes"], ["no", "No — resume only"]])}</label>
       <label>Review tailored documents ${sel("pfRevDocs", p.reviewDocs, [["ask", "Ask each time"], ["yes", "Always show me"], ["no", "Use them without asking"]])}</label>
-      <label>Review the application before it's submitted ${sel("pfRevApp", p.reviewApp, [["ask", "Ask each time"], ["yes", "Always — I approve every submit"], ["no", "No — submit when complete"]])}</label>
+      <label>Review before submitting ${sel("pfRevApp", p.reviewApp, [["ask", "Ask each time"], ["yes", "Always — I approve every submit"], ["no", "No — submit when complete"]])}</label>
       <label>Push back when fit is below ${sel("pfLowFit", String(p.lowFitThreshold), [3, 4, 5, 6, 7].map(n => [String(n), `${n} / 10`]))}</label>
       <label>Browser for filling in forms ${sel("pfBrowser", browserChoice(p), [["chrome", "Google Chrome"], ["msedge", "Microsoft Edge"]])}</label>
     </div>
-    <label class="check"><input type="checkbox" id="pfAsk" ${p.askQuestions ? "checked" : ""}> Let the agent ask me about skills a posting wants that my documents don't show</label>
+    <label class="check"><input type="checkbox" id="pfAsk" ${p.askQuestions ? "checked" : ""}> Ask me about skills my documents don't show</label>
     <p class="agwarn" id="pfNoReview" ${p.reviewApp === "no" ? "" : "hidden"}>Your agent will <b>submit applications in your name</b> without showing you the form first.</p>`;
 }
 
 function factsHTML() {
   const facts = allFacts();
   if (!facts.length) return `<p class="hint">Nothing yet. When a posting asks for something your documents don't show, your agent asks you — and your answers are kept here, so it never asks twice and never claims more than you said.</p>`;
-  const ans = { yes: "✓ yes", some: "≈ some", no: "✗ no" };
+  const ans = { yes: "Yes", some: "Some", no: "No" };
   return `<div class="facts">${facts.map(f => `<div class="factrow">
       <span class="fans ${esc(f.answer)}">${esc(ans[f.answer] || f.answer)}</span>
       <span class="ftopic"><b>${esc(f.topic)}</b>${f.detail ? ` — ${esc(f.detail)}` : ""}${f.company ? ` <span class="hint">(${esc(f.company)}, ${esc(f.at)})</span>` : ""}</span>
@@ -337,12 +338,11 @@ function factsHTML() {
     </div>`).join("")}</div>`;
 }
 
-const searchHeading = enabled => `Automatic search is ${enabled ? '<span class="good">ON</span>' : '<span class="bad">OFF</span>'}`;
 
 /** One "Recent runs" row (exported for the tests). */
 export function runRowHTML(r) {
   return `<div class="runrow"><span class="rd">${esc(r.date ? fmtDate(r.date) : "—")}</span>
-        <span class="rc"><b class="good">+${Number(r.added) || 0}</b> added · <b class="warn">${Number(r.deprecated) || 0}</b> deprecated · ${Number(r.verified) || 0} verified${r.to_review ? ` · ${Number(r.to_review)} to review` : ""}${r.resurrected ? ` · ${Number(r.resurrected)} restored` : ""}${r.review_deferred ? ` · ${Number(r.review_deferred)} held back (review list full)` : ""}</span>
+        <span class="rc">${Number(r.added) || 0} added · ${Number(r.deprecated) || 0} archived · ${Number(r.verified) || 0} verified${r.to_review ? ` · ${Number(r.to_review)} to review` : ""}${r.resurrected ? ` · ${Number(r.resurrected)} restored` : ""}${r.review_deferred ? ` · ${Number(r.review_deferred)} held back (review list full)` : ""}</span>
         ${r.notes ? `<span class="rn">${esc(r.notes)}</span>` : ""}</div>`;
 }
 
@@ -355,42 +355,39 @@ export function panelHTML(profileRaw, profileEmpty, a, log, files, sections = []
 
   return `
   <div class="agsection">
-    <h3>Job Hound on your computer</h3>
+    <h3>Status</h3>
     <div id="agStatus"><p class="hint">Checking…</p></div>
   </div>
 
   <div class="agsection">
     <h3>Setup</h3>
-    <p class="hint">What Job Hound scores roles on (the factors you have on, your own ones, the housing it looks up), which employers it starts from, and a setup file to keep or move your choices. You can also run the setup walk-through again from there.</p>
-    <div class="agrow"><button class="btn" id="agSetup" type="button">Open setup…</button></div>
+    <p class="hint">What roles are scored on, the housing it looks up, and which employers it starts from.</p>
+    <div class="agrow"><button class="btn" id="agSetup" type="button">Open setup</button></div>
   </div>
 
   <div class="agsection">
-    <h3>Applying for you</h3>
-    <p class="hint">What 🚀 Apply does by default. Leave anything on <b>Ask each time</b> to choose per role; set them all and Apply starts in one click. The browser opens on the computer Job Hound runs on.</p>
+    <h3>Applying</h3>
     ${prefsHTML(prefs)}
-    <div class="agrow"><button class="btn" id="agApplicant">Your application details…</button>
-      <span class="hint">Contact info, work authorization, salary and the standard questions forms ask.</span></div>
+    <div class="agrow"><button class="btn" id="agApplicant">Edit application details</button></div>
   </div>
 
   <div class="agsection">
-    <h3>Resume &amp; CV</h3>
-    <p class="hint">Your originals. Mark which is your resume and which your CV — a <b>.docx</b> is best: tailoring edits it in place so the layout survives. Tailored versions are saved per role in your documents, in the <b>tailored</b> folder.</p>
-    <label class="filebtn btn">＋ Upload document <input type="file" id="agFile" accept=".pdf,.doc,.docx" hidden></label>
+    <h3>Documents</h3>
+    <p class="hint">Tailoring needs a .docx.</p>
+    <label class="filebtn btn">Upload document <input type="file" id="agFile" accept=".pdf,.doc,.docx" hidden></label>
     <span class="hint" id="agUpStatus"></span>
     <div class="filelist" id="agFiles">${files.length ? files.map(f => fileRow(f, prefs)).join("") : '<p class="hint">No documents uploaded yet.</p>'}</div>
   </div>
 
   <div class="agsection">
-    <h3>What you've told your agent</h3>
+    <h3>Skill answers</h3>
     <div id="agFacts">${factsHTML()}</div>
   </div>
 
   <div class="agsection">
     <div class="agtoggle">
-      <div><h3 id="agSearchHead">${searchHeading(a.enabled)}</h3>
-        <p class="hint">Finds and scores new roles on a schedule. When OFF, nothing searches unless you press Run now.</p></div>
-      <label class="switch"><input type="checkbox" id="agEnabled" ${a.enabled ? "checked" : ""}><span class="track"></span></label>
+      <div><h3>Scheduled search</h3></div>
+      <label class="switch"><input type="checkbox" id="agEnabled" aria-label="Scheduled search" ${a.enabled ? "checked" : ""}><span class="track"></span></label>
     </div>
     <div class="agsched">
       <label>How often ${sel("agCadence", a.cadence, CADENCES)}</label>
@@ -401,8 +398,8 @@ export function panelHTML(profileRaw, profileEmpty, a, log, files, sections = []
     </div>
     <p class="hint">A search starts when one is due and Job Hound is running on your computer.</p>
     <div class="agtoggle">
-      <p class="hint"><b>Run now</b> starts a full search straight away, on your computer, whether the schedule is on or off.</p>
-      <button class="btn primary" id="agRunNow">▶ Run now</button>
+      <p class="hint"><b>Run now</b> starts a full search on your computer, whether the schedule is on or off.</p>
+      <button class="btn" id="agRunNow">Run now</button>
     </div>
     <div class="agprogress" id="agProgress" hidden><div class="agpbar"><i></i></div><pre id="agProgressLog"></pre></div>
     <span class="hint" id="agRunStatus"></span>
@@ -416,10 +413,10 @@ export function panelHTML(profileRaw, profileEmpty, a, log, files, sections = []
   ${sectionSlot(sections, "providers")}
 
   <details class="agsection agadv">
-    <summary>Advanced — search profile as JSON</summary>
+    <summary>Search profile as JSON</summary>
     <p class="hint">${profileEmpty
-      ? "Starter template below — 👤 Profile is the easier way to fill it in."
-      : "Exactly what your agent searches for. 👤 Profile edits the same thing with a form. Must be valid JSON."}</p>
+      ? "Starter template below — Profile is the easier way to fill it in."
+      : "Exactly what your agent searches for. Profile edits the same thing with a form. Must be valid JSON."}</p>
     <textarea id="agProfile" rows="12" spellcheck="false">${esc(profileText)}</textarea>
     <div class="agrow">
       <button class="btn" id="agSaveProfile">Save profile</button>
@@ -459,7 +456,7 @@ export function openApplicantModal(back) {
       <div><label>Need sponsorship now or later?</label>${s("apSpons", a.sponsorship, [["", "Ask me"], ["No", "No"], ["Yes", "Yes"]])}</div>
       <div><label>Willing to relocate?</label>${s("apReloc", a.relocate, [["", "Ask me"], ["Yes", "Yes"], ["No", "No"]])}</div>
       <div><label>Earliest start</label><input class="edit" id="apStart" value="${esc(a.startDate || "")}" placeholder="e.g. March 1, or 2 weeks' notice"></div>
-      <div><label>Salary questions</label>${s("apSalary", a.salaryAnswer, [["", "Ask me each time"], ["target", "Use my target from 👤 Profile"], ["posted", "Use the posted range"], ["decline", "Leave blank where optional"]])}</div>
+      <div><label>Salary questions</label>${s("apSalary", a.salaryAnswer, [["", "Ask me each time"], ["target", "Use my target from Profile"], ["posted", "Use the posted range"], ["decline", "Leave blank where optional"]])}</div>
       <div><label>"How did you hear about us?"</label><input class="edit" id="apSource" value="${esc(a.source || "")}" placeholder="Company website"></div>
     </div></div>
     <div class="pfsec"><h3>Voluntary self-identification</h3>
@@ -494,7 +491,6 @@ export function openApplicantModal(back) {
 
 // ---------- wiring ----------
 function showSchedule(a) {
-  if ($("agSearchHead")) $("agSearchHead").innerHTML = searchHeading(a.enabled);
   if ($("agEnabled")) $("agEnabled").checked = a.enabled;
   if ($("agCadence")) $("agCadence").value = a.cadence;
   if ($("agNextRun")) $("agNextRun").textContent = nextDueLabel(a);
@@ -548,7 +544,7 @@ function wirePanel() {
   $("agCadence").addEventListener("change", async e => {
     const st = $("agSchedStatus");
     st.textContent = "Saving…";
-    try { showSchedule(normAgent(await saveAgent({ cadence: e.target.value }))); st.textContent = "✓ Saved"; }
+    try { showSchedule(normAgent(await saveAgent({ cadence: e.target.value }))); st.textContent = "Saved"; }
     catch (err) { st.textContent = ""; alertModal("Couldn't save", err.message || String(err)); }
   });
 
@@ -577,7 +573,7 @@ function wirePanel() {
     st.textContent = "Uploading…";
     try {
       await uploadDocument(f);
-      st.textContent = "✓ Uploaded.";
+      st.textContent = "Uploaded.";
       await refreshFiles();
     } catch (err) { st.textContent = ""; alertModal("Upload failed", err.message || String(err)); }
     finally { e.target.value = ""; }
@@ -601,7 +597,7 @@ function wirePanel() {
     try { parsed = raw ? JSON.parse(raw) : {}; }
     catch { alertModal("Invalid JSON", "The profile must be valid JSON. Fix the syntax and try again."); return; }
     st.textContent = "Saving…";
-    try { await putSetting("profile", parsed); st.textContent = "✓ Saved"; }
+    try { await putSetting("profile", parsed); st.textContent = "Saved"; }
     catch (err) { st.textContent = ""; alertModal("Couldn't save", err.message || String(err)); }
   });
 }

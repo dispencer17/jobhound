@@ -11,12 +11,18 @@
 //   engagement    per-device counters (a grow-only counter per device), so a
 //                 phone and a laptop never overwrite each other's clicks
 //   skill_facts   per-fact, newest wins
+//   people        per person, with their logs joined (people.js mergePeople)
+//   suggestions   per role, the people a search found (wayin.js); newest wins,
+//                 and what is older than 30 days is dropped by the merge
+//   signals       per company, growth news a search found (signals.js); newest wins,
+//                 dropped after 60 days, or a year when the user said no
 //   apply_prefs / applicant   whole row, newest wins (edited rarely, by hand)
 //
 // Local-first like the rest of the app: localStorage is the source of truth for
 // the UI, and sync.js pushes dirty rows (read-merge-write) and applies remote
 // ones through applyRemoteKv().
 import { emit, todayISO } from "./util.js";
+import { mergePeople, normalizePerson } from "./people.js";
 
 // No accounts, so no account suffix on the key (state.js says why).
 const KEY = "jobdash_kv_v1";
@@ -65,6 +71,13 @@ export function mergeQueries(a, b) {
     .slice(0, 60);
 }
 
+// Dropped by the merge itself: were only one side to remove them, the next
+// device to sync would put them back.
+const SUGGESTION_MS = 30 * 86400000;   // the server's SUGGESTION_DAYS (pipelines/people.mjs)
+const stillFresh = items => Object.fromEntries(Object.entries(items).filter(([, v]) => Date.now() - Date.parse(v?.at) < SUGGESTION_MS));
+// A company turned down stays known for longer, so it is not found again.
+const currentSignals = items => Object.fromEntries(Object.entries(items).filter(([, v]) => Date.now() - Date.parse(v?.at) < (v?.state === "dismissed" ? 365 : 60) * 86400000));
+
 const RULES = {
   applications: {
     empty: () => ({ items: {} }),
@@ -104,6 +117,18 @@ const RULES = {
   skill_facts: {
     empty: () => ({ items: {} }),
     merge: (a, b) => ({ items: mergeItemsByStamp(a?.items, b?.items) })
+  },
+  people: {
+    empty: () => ({ items: {} }),
+    merge: (a, b) => ({ items: mergePeople(a?.items, b?.items) })
+  },
+  suggestions: {
+    empty: () => ({ items: {} }),
+    merge: (a, b) => ({ items: stillFresh(mergeItemsByStamp(a?.items, b?.items)) })
+  },
+  signals: {
+    empty: () => ({ items: {} }),
+    merge: (a, b) => ({ items: currentSignals(mergeItemsByStamp(a?.items, b?.items)) })
   },
   apply_prefs: { empty: () => ({}), merge: null },
   applicant: { empty: () => ({}), merge: null }
@@ -182,6 +207,10 @@ export function applyRemoteKv(row) {
   cache[key] = { value: next, updatedAt, dirty };
   persist();
   if (changed) emit("kv-change", key);
+  // Saved from here, but the stored row lacks it: another device saved over it
+  // in the same moment. Send it again now, not at the next edit. (A row that
+  // was already waiting has its own push on the way.)
+  if (rule.merge && dirty && !local.dirty) emit("dirty");
   return changed;
 }
 
@@ -311,6 +340,7 @@ export async function kvFlush(sb) {
     cache[k] = next;
     persist();
     if (changed) emit("kv-change", k);
+    if (rule.merge && next.dirty) emit("dirty");     // something arrived meanwhile: one more push
   }
 }
 
@@ -386,6 +416,115 @@ export function addFacts(list) {
 }
 export function removeFact(id) {
   kvUpdate("skill_facts", v => ({ items: { ...(v.items || {}), [id]: { id, deleted: true, updatedAt: nowISO() } } }));
+}
+
+// People (people.js has the rules). Records are read through normalizePerson,
+// so what another device or a file held is always safe to show.
+const newId = prefix => prefix + Math.random().toString(36).slice(2, 10);
+let peopleFrom = null, peopleList = [];
+export function allPeople() {
+  const items = kvGet("people").items || {};
+  if (items !== peopleFrom) {
+    peopleFrom = items;
+    peopleList = Object.values(items).filter(p => p && !p.deleted).map(normalizePerson).filter(p => p.id && p.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return peopleList;
+}
+export function getPerson(id) { return allPeople().find(p => p.id === id) || null; }
+
+// Change one person. Null when they are gone: an edit never brings back
+// someone deleted on another device.
+function changePerson(id, fn) {
+  const cur = kvGet("people").items?.[id];
+  if (!cur || cur.deleted) return null;
+  kvUpdate("people", v => ({ items: { ...v.items, [id]: { ...v.items[id], ...fn(v.items[id]), id, updatedAt: stampAfter(cur.updatedAt) } } }));
+  return getPerson(id);
+}
+/** Save a person: a new one when `id` is null. The log is changed only through logPerson and unlogPerson. */
+export function putPerson(id, patch) {
+  const { log: _log, id: _id, updatedAt: _at, deleted: _del, ...fields } = patch;
+  if (id) return changePerson(id, () => fields);
+  const made = newId("p");
+  const { id: _none, ...clean } = normalizePerson({ ...fields, id: made });
+  kvUpdate("people", v => ({ items: { ...(v.items || {}), [made]: { id: made, ...clean, createdAt: nowISO(), updatedAt: nowISO() } } }));
+  return getPerson(made);
+}
+/** Add to a person's log: dir "out" (you wrote), "in" (they did) or "met". */
+export function logPerson(id, { dir, text = "", at = nowISO() }) {
+  return changePerson(id, p => ({
+    log: [...(p.log || []), { id: newId("e"), at, dir, text }],
+    ...(dir === "met" && (p.warmth || "stranger") === "stranger" ? { warmth: "met" } : {})
+  }));
+}
+export function unlogPerson(id, entry) {
+  return changePerson(id, p => ({ log: (p.log || []).map(x => (x?.id === entry ? { id: entry, gone: true } : x)) }));
+}
+const gone = (id, was) => ({ id, deleted: true, updatedAt: stampAfter(was?.updatedAt) });
+export function removePerson(id) {
+  kvUpdate("people", v => ({ items: { ...(v.items || {}), [id]: gone(id, v.items?.[id]) } }));
+}
+export function removeAllPeople() {
+  kvUpdate("people", v => ({ items: Object.fromEntries(Object.entries(v.items || {}).map(([id, p]) => [id, p?.deleted ? p : gone(id, p)])) }));
+}
+/** Two copies of a role became one: links to `from` go to `to`. */
+export function movePeopleRole(from, to) {
+  for (const p of allPeople()) if (p.roles.includes(from)) putPerson(p.id, { roles: [...new Set(p.roles.map(r => (r === from ? to : r)))] });
+}
+/**
+ * People from an export file. One already here takes the file's fields and
+ * keeps both logs; one deleted here comes back under a new id, unless that has
+ * already been done. `roleIds` maps the file's role ids to the ones used here.
+ */
+export function importPeople(list, roleIds = new Map()) {
+  let n = 0;
+  for (const raw of Array.isArray(list) ? list : []) {
+    const p = normalizePerson(raw);
+    if (!p.name) continue;
+    p.roles = p.roles.map(r => roleIds.get(r) || r);
+    const items = kvGet("people").items || {};
+    const same = x => x.name.toLowerCase() === p.name.toLowerCase() && x.company.toLowerCase() === p.company.toLowerCase();
+    const cur = items[p.id] && !items[p.id].deleted ? items[p.id] : items[allPeople().find(same)?.id];
+    const id = cur?.id || (p.id && !Object.hasOwn(items, p.id) ? p.id : newId("p"));
+    const mine = { ...p, id, updatedAt: stampAfter(cur?.updatedAt) };
+    kvUpdate("people", v => ({ items: { ...(v.items || {}), ...mergePeople(cur ? { [id]: cur } : {}, { [id]: mine }) } }));
+    n++;
+  }
+  return n;
+}
+
+// People a search found for a role, waiting for Keep or Not for me.
+const word = v => (typeof v === "string" ? v : "");
+/** → { at, people, found, dropped, looked } for a role, or null when nothing was looked for lately. */
+export function suggestionsFor(jobId) {
+  const row = stillFresh(kvGet("suggestions").items || {})[jobId];
+  if (!row) return null;
+  const people = (Array.isArray(row.people) ? row.people : []).filter(p => isObj(p) && p.id && word(p.name))
+    .map(p => ({ ...Object.fromEntries(["id", "name", "title", "kind", "why", "email", "url", "seen", "date"].map(k => [k, word(p[k])])), own: p.own === true }));
+  return { at: row.at, people, found: people.length > 0 || row.acted === true, dropped: Number(row.dropped) || 0, looked: (Array.isArray(row.looked) ? row.looked : []).map(word).filter(Boolean) };
+}
+/** Take one off the list; `refused` also keeps them from being found again for this role. */
+export function dropSuggestion(jobId, id, refused = false) {
+  const cur = kvGet("suggestions").items?.[jobId], p = cur?.people?.find(x => x?.id === id);
+  if (!p) return;
+  kvUpdate("suggestions", v => ({ items: { ...v.items, [jobId]: { ...cur, people: cur.people.filter(x => x?.id !== id), acted: true,
+    refused: refused ? [...(cur.refused || []), p.name].slice(-50) : cur.refused || [], updatedAt: stampAfter(cur.updatedAt) } } }));
+}
+
+// ---------- signals ("Hiring soon") ----------
+const SIGNAL_TEXT = ["id", "company", "kind", "place", "role", "quote", "why", "who", "whoTitle", "url", "posting", "date", "state", "at"];
+export function allSignals() {
+  return Object.values(currentSignals(kvGet("signals").items || {})).filter(s => isObj(s) && s.id !== "_last" && word(s.company))
+    .map(s => ({ ...Object.fromEntries(SIGNAL_TEXT.map(k => [k, word(s[k])])), pasted: s.pasted === true }));
+}
+/** How the last look went, or null before the first. */
+export function lastLook() {
+  const x = kvGet("signals").items?._last;
+  return x && word(x.at) ? { at: x.at, found: Number(x.found) || 0, dropped: Number(x.dropped) || 0, looked: (Array.isArray(x.looked) ? x.looked : []).map(word).filter(Boolean) } : null;
+}
+export function setSignal(id, patch) {
+  const cur = kvGet("signals").items?.[id];
+  if (cur) kvUpdate("signals", v => ({ items: { ...v.items, [id]: { ...cur, ...patch, updatedAt: stampAfter(cur.updatedAt) } } }));
 }
 
 // Preferences for applying (choices the user can make default).

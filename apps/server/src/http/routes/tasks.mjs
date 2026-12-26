@@ -3,7 +3,7 @@
 //   GET  /api/tasks                    → { tasks: [summary] }
 //   POST /api/tasks                    → { task }   body: { kind, job, ...options }   (202)
 //                                        a search while one is queued, running or waiting,
-//                                        or a tailor / apply / addrole while one of that kind
+//                                        or a tailor / apply / addrole / people while one of that kind
 //                                        is queued, running or waiting for the same job.id:
 //                                        → { task: that task, already: true }      (200, nothing started)
 //   GET  /api/tasks/:id                → { task }   (full, incl. what it is waiting on)
@@ -26,7 +26,7 @@ const INLINE = /\.(html|png|jpe?g)$/i;
 const ACTIVE = new Set(["queued", "running", "waiting"]);
 // The kinds that work on one role. A second press for the same role, from
 // this window or another, joins the task already under way for it.
-const PER_JOB = new Set(["tailor", "apply", "addrole"]);
+const PER_JOB = new Set(["tailor", "apply", "addrole", "people"]);
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 // A job id as text, or "" when there is none to match on. The engine keeps
@@ -127,7 +127,8 @@ export function routes(ctx) {
       // turn (nothing is awaited between them), so of two requests that
       // arrive together the second always sees the first one's task.
       const jobId = PER_JOB.has(kind) && isObject(body.job) ? jobKey(body.job.id) : "";
-      if (kind === "search" || jobId) {
+      // Likewise one look for growing companies; a post the user pasted is its own.
+      if (kind === "search" || (kind === "signals" && !body.pasted) || jobId) {
         const active = activeTask(kind, jobId);
         if (active) {
           sendOk(res, { task: active.toJSON(true), already: true });

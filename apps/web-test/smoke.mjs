@@ -111,7 +111,7 @@ check("feedback note kept", fb.review.feedback.note === "no software");
 check("missing feedback healed to empty", normalizeJob({}).review.feedback.tags.length === 0 && normalizeJob({}).review.feedback.note === "");
 
 // --- named presets: save / replace-by-name / delete / active match ---
-// saveLocal() flashes the ✓ Saved chip via document — stub just enough of it.
+// saveLocal() flashes the Saved chip via document — stub just enough of it.
 globalThis.document = { getElementById: () => null };
 loadState();
 check("fresh state has no presets", listPresets().length === 0);
@@ -147,13 +147,13 @@ check("import merges presets", listPresets().some(p => p.name === "Imported" && 
   check("the build is a whole number", /^\d+$/.test(APP_BUILD), APP_BUILD);
   check("sw.js VERSION is the build", sw.includes(`const VERSION = "${APP_BUILD}";`), APP_BUILD);
   check("sw.js caches version.js", sw.includes('"js/version.js"'));
-  check("index.html header shows the product version and the note", html.includes(`>${versionLine()}</p>`), versionLine());
+  check("index.html footer shows the product version", html.includes(`>${versionLine()}</span>`), versionLine());
   check("index.html footer shows the build", html.includes(`>${footLine()}</span>`), footLine());
-  check("the header line names the product version, the footer the build",
-    versionLine() === `v${PRODUCT_VERSION} · ${APP_DATE} · ${APP_NOTE}` && footLine() === `Job Hound build ${APP_BUILD} · ${APP_DATE}`);
-  const stamps = [...html.matchAll(/(?:v\d+(?:\.\d+)*|build \d+) · \d{4}-\d{2}-\d{2}/g)].map(m => m[0]);
-  const stale = stamps.filter(v => v !== `v${PRODUCT_VERSION} · ${APP_DATE}` && v !== `build ${APP_BUILD} · ${APP_DATE}`);
-  check("every version stamp in index.html is current (header and footer)", stamps.length === 2 && stale.length === 0, stamps.join(", "));
+  check("the footer names the product version and the build",
+    versionLine() === `Job Hound ${PRODUCT_VERSION}` && footLine() === `build ${APP_BUILD}, ${APP_DATE}` && !!APP_NOTE);
+  const stamps = [...html.matchAll(/(?:Job Hound \d+(?:\.\d+)*|build \d+, \d{4}-\d{2}-\d{2})/g)].map(m => m[0]);
+  const stale = stamps.filter(v => v !== versionLine() && v !== footLine());
+  check("every version stamp in index.html is current", stamps.length === 2 && stale.length === 0, stamps.join(", "));
 }
 
 // apps/web is what Job Hound serves and what gets published, so nothing in

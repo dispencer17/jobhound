@@ -120,7 +120,7 @@ describe("names chosen to fool the device list", () => {
     assert.equal(nameFor("Mar\u200by’s\u00a0iPhone"), "Mar y’s iPhone", "zero-width space becomes a space; a real apostrophe stays");
     assert.equal(nameFor("a\u2066b\u2069c\u200ed\u200ff"), "a b c d f");
     assert.equal(nameFor("x\u0085y\u009fz\u2028w\u2029v\ufeffu"), "x y z w v u", "C1 controls, line and paragraph separators, BOM");
-    assert.equal(nameFor("\u202e\u200b\ufeff"), "Phone", "nothing visible left → the default");
+    assert.equal(nameFor("\u202e\u200b\ufeff"), "Device", "nothing visible left → the default");
     assert.equal(nameFor("Zoë's Pixel 9 — 日本語 😀"), "Zoë's Pixel 9 — 日本語 😀", "ordinary letters, accents and emoji are kept");
   });
 });

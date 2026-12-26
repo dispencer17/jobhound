@@ -228,7 +228,7 @@ test("a window that wasn't listening doesn't fill a role in again, or start a lo
 });
 
 test("the add-a-role line: ready, unpaired (pair, with the link) or unreachable — never 'bridge' or 'npm'", () => {
-  assert.match(addrole.statusLine({ ok: true }, true), /Your agent is ready/);
+  assert.match(addrole.statusLine({ ok: true }, true), /Your agent will fill in the details/);
   const unpaired = addrole.statusLine({ ok: false, reason: "unpaired" }, false);
   assert.match(unpaired, /isn't paired/);
   assert.match(unpaired, /href="\/pair"/);
@@ -279,12 +279,12 @@ test("an unpaired phone is told to pair when it asks to apply or tailor, and not
   try {
     const job = state.addJob({ id: "pair1", company: "Acme", role: "Engineer", link: "https://example.test/pair1" });
     await applyui.openApplyDialog(job.id);
-    assert.match(el("modalbox").innerHTML, /Pair this phone first/);
+    assert.match(el("modalbox").innerHTML, /Pair this device first/);
     assert.match(el("modalbox").innerHTML, /href="\/pair"/);
     assert.equal(kv.getApplication(job.id), null);
     el("modalbox").innerHTML = "";
     await applyui.openTailorDialog(job.id);
-    assert.match(el("modalbox").innerHTML, /Pair this phone first/);
+    assert.match(el("modalbox").innerHTML, /Pair this device first/);
     assert.equal(kv.getApplication(job.id), null);
   } finally {
     server.paired = true;
@@ -301,7 +301,7 @@ test("a window Job Hound did not let in is told to open it again, never to pair,
     el("modalbox").innerHTML = "";
     await applyui.openApplyDialog(job.id);
     assert.match(el("modalbox").innerHTML, LET_IN);
-    assert.doesNotMatch(el("modalbox").innerHTML, /href="\/pair"|Pair this phone/);
+    assert.doesNotMatch(el("modalbox").innerHTML, /href="\/pair"|Pair this device/);
     assert.equal(kv.getApplication(job.id), null);
     el("modalbox").innerHTML = "";
     await applyui.openTailorDialog(job.id);
@@ -465,7 +465,7 @@ test("the tailored documents dialog previews and downloads through blob: address
   }
 });
 
-test("a submit the user never approved in Job Hound is shown as a warning everywhere, not as '✓ Submitted'", async () => {
+test("a submit the user never approved in Job Hound is shown as a warning everywhere, not as 'Submitted'", async () => {
   const job = state.addJob({ id: "na1", company: "Acme", role: "Engineer", link: "https://example.test/na1" });
   const applied = { at: "2026-12-09T15:03:00.000Z", taskId: "apply-na", outcome: "submitted", notApproved: true, summary: "Submitted.", files: [], notSaved: [] };
   kv.putApplication(job.id, { intent: "apply", stage: "submitted", taskId: "apply-na", doneTaskId: "apply-na", applied, choices: { docs: "original", reviewApp: true } });
@@ -475,7 +475,7 @@ test("a submit the user never approved in Job Hound is shown as a warning everyw
   const dialog = el("modalbox").innerHTML;
   assert.match(dialog, warn);
   assert.match(dialog, /employer's site/);
-  assert.doesNotMatch(dialog, /✓ Submitted/);
+  assert.doesNotMatch(dialog, /<p>Submitted · /, "never the plain line of an approved submit");
   // the documents dialog, which a submitted record with tailored documents opens instead
   kv.putApplication(job.id, { docs: { status: "approved", taskId: "tailor-na", createdAt: "2026-12-09T14:00:00.000Z", files: [] } });
   // (the stand-in page has no tab strip to wire, so the dialog stops after drawing itself)
@@ -501,7 +501,7 @@ test("a submit the user never approved in Job Hound is shown as a warning everyw
   const ok = state.addJob({ id: "na2", company: "Acme", role: "Engineer", link: "https://example.test/na2" });
   kv.putApplication(ok.id, { intent: "apply", stage: "submitted", taskId: "apply-ok", applied: { ...applied, taskId: "apply-ok", notApproved: undefined } });
   applyui.openAgentDialog(ok.id);
-  assert.match(el("modalbox").innerHTML, /✓ Submitted/);
+  assert.match(el("modalbox").innerHTML, /<p>Submitted · /);
   assert.doesNotMatch(el("modalbox").innerHTML, warn);
   assert.equal(applyui.agentInboxItems().some(x => x.r.jobId === ok.id), false);
   kv.putApplication(job.id, { hidden: true });
@@ -571,7 +571,7 @@ test("the tailored documents dialog approves only the set it showed", async () =
 
 test("the apply dialog's line and the 'not saved' notice speak plainly and escape what Job Hound wrote", async () => {
   const ready = applyui.agentLine({ ok: true }, { applying: true });
-  assert.match(ready, /Job Hound on your computer is ready · it will open (Chrome|Edge) there/);
+  assert.match(ready, /Job Hound is ready\. The form opens in (Chrome|Edge) on your computer\./);
   assert.match(applyui.agentLine({ ok: false, reason: "unreachable" }), /Can't reach Job Hound on your computer\. This waits in the queue/);
   const note = applyui.notSavedHTML([{ name: "Cover <letter>.docx", error: "That document is open in another program…" }]);
   assert.match(note, /One file wasn't saved to your documents/);
@@ -579,6 +579,6 @@ test("the apply dialog's line and the 'not saved' notice speak plainly and escap
   assert.equal(applyui.notSavedHTML([]), "");
   const job = state.addJob({ id: "ok1", company: "Acme", role: "Engineer", link: "https://example.test/ok1" });
   await applyui.openTailorDialog(job.id);
-  assert.match(el("modalbox").innerHTML, /Job Hound on your computer is ready/);
+  assert.match(el("modalbox").innerHTML, /Job Hound is ready/);
   assert.doesNotMatch(el("modalbox").innerHTML.replace(/<[^>]*>/g, ""), /bridge|npm/i, "the words a user reads");
 });

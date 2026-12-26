@@ -50,6 +50,31 @@ A `selection` may also be `"provider:model"`, a model id alone (the provider tha
 
 `timeoutMs`: `structured()` allows 10 minutes per attempt by default; `runAgent()` has no limit by default, because a run may wait on a person for hours.
 
+## Installing and signing in
+
+```js
+const controller = new AbortController();
+const job = await runtime.startSetup("codex", "install", {   // or "update", "signin"
+  signal: controller.signal,                                  // stops it (see below)
+  onUrl: url => showLink(url)                                 // a sign-in's address, once
+});
+if (job) {                                                    // null: not possible for this provider now
+  // job.takesCode → job.sendCode(text) hands over a code the user copied from the sign-in page
+  const { ok, reason, detail } = await job.done;              // never rejects
+}
+```
+
+`startSetup()` gets a provider's program ready without a terminal: nothing opens but the browser a sign-in needs. What is run is fixed in the driver; the caller only names the provider and the action. A new look at the provider decides whether the action is possible.
+
+- **install** (Windows only) downloads the maker's own installer script (https at every step, at most 1 MB, not a web page), saves it to a new folder, runs it with Windows PowerShell and removes the folder. Pass `scriptDir`, a folder only the user can write to; the default is the temp folder, which on some computers other accounts can write to. The download believes the certificates the computer trusts as well as Node's own (`trustSystemCertificates()`, for the whole process; a host can call it before its own downloads).
+- **update** and **signin** run the program itself (`updateCommand`, `loginCommand` of the catalog entry), with the provider's configured `env` and without its API keys.
+- A cancel or time-out stops an install or update with everything it started. Of a sign-in it ends only the program (for a `.cmd` launcher: `cmd.exe`, `node.exe` and what is installed with the launcher), because the browser it opened may hold all the user's tabs.
+- `reason` is `""`, `offline`, `certificate`, `download`, `blocked`, `failed`, `timeout` (15 minutes; 10 for a sign-in), `cancelled` or `start` (see `SETUP_REASONS`). `detail` is the end of what the program printed, without address queries and without the code that was sent. Nothing is logged.
+- `ok` means the program ended without an error. Look at the provider again to see whether it is there, or signed in.
+- One job per provider at a time is the host's to keep.
+
+Every catalog entry says what is possible: `canInstall`, `installFrom` (the host the installer comes from), `loginCommand`, `updateCommand`, `signInTakesCode`, and `offered` (`false`: do not suggest it to someone who does not have it; Gemini CLI, which Google replaced with Antigravity for personal plans).
+
 ## The permission rule
 
 Every driver answers every "may the model do this?" question with one shared function, `decidePermission()` (`src/contracts.mjs`). The driver classifies the request from the protocol's structured fields — never from a human-readable title — into a kind: `mcp`, `shell`, `file-read`, `file-write`, `web` or `other`.
@@ -80,11 +105,11 @@ Per-provider settings go through `new AgentRuntime({ configs: { codex: { binaryP
 | Variable | Read by | Meaning |
 | --- | --- | --- |
 | `CLAUDE_BINARY` | claude | a custom Claude Code program (`claude.exe`; npm's `claude.cmd` is read for the program it starts); without it the SDK's bundled one runs, and without that the user's own `claude` from PATH or the folders Claude Code's installers use. `inspect()` reports which as `binarySource`: `custom`, `bundled`, `path` or `none` |
-| `CODEX_BINARY` | codex | a custom `codex` program; without it PATH, npm's global folder and the Codex desktop app's own copy are searched |
+| `CODEX_BINARY` | codex | a custom `codex` program; without it PATH, the folder of Codex's own installer, npm's global folder and the Codex desktop app's own copy are searched |
 | `AGY_BINARY` | antigravity | a custom `agy` program |
 | `GEMINI_CLI_BINARY` | gemini-cli | a custom `gemini` program |
 
-A custom path is the only place looked when set; a wrong one is reported as an error, not swapped for another install.
+A custom path is the only place looked when set; a wrong one is reported as an error, not swapped for another install, and `canInstall` is then `false`.
 
 So that nothing is billed to a pay-as-you-go API key instead of the subscription, these are removed from the environment of the programs the runtime starts, unless the provider's config sets `keepApiKeys: true`: `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` (Claude), `OPENAI_API_KEY` (Codex), `GEMINI_API_KEY` and `GOOGLE_API_KEY` (Antigravity, Gemini CLI). On Windows the names are matched without regard to case.
 
@@ -94,13 +119,15 @@ So that nothing is billed to a pay-as-you-go API key instead of the subscription
 
 - **`contracts.mjs`** — `S` JSON-Schema builders, `RuntimeError` (with a `kind`: `not_installed`, `auth`, `rate_limit`, `model`, `format`, `cancelled`, `timeout`, `config`, `provider`), the model / selection / MCP normalizers, and `decidePermission()`.
 - **`json.mjs`** — JSON extraction and the schema validator `structured()` checks every answer with.
-- **`binary.mjs`** — finding a CLI, starting it (Windows `.cmd` shims included), reading what an npm `.cmd` launcher starts (`cmdShimTarget`), and stopping its whole process tree.
+- **`binary.mjs`** — finding a CLI, starting it (Windows `.cmd` shims included), reading what an npm `.cmd` launcher starts (`cmdShimTarget`), and stopping it: with everything it started (`killProcessTree`), or without what it opened for the user (`killProgram`).
+- **`certificates.mjs`** — makes this process trust the certificates the computer trusts.
+- **`setup.mjs`** — running an installer, an update or a sign-in for `startSetup()`: the download, the clean environment, finding the sign-in address in the output, cancel and time-out.
 - **`transport/jsonrpc-stdio.mjs`** — bidirectional NDJSON JSON-RPC 2.0 over stdio (shared by ACP and Codex). Error codes are the peer's own; none is invented.
 - **`drivers/acp-adapter.mjs`** — generic ACP v1 adapter; `classifyAcpPermission`, `pickPermissionOption`, `parseAcpModeState` are exported for hosts.
 - **`drivers/antigravity.mjs`** — `AntigravityDriver` (`agy acp`) and `GeminiCliDriver` (`gemini --acp`).
 - **`drivers/codex.mjs`** — `CodexDriver` (`codex app-server`); `CODEX_BUILTIN_TOOLS` names Codex's built-ins for `allowBuiltinTools`.
 - **`drivers/claude.mjs`** — `ClaudeDriver` (Claude Agent SDK); `classifyClaudeTool`, `locateClaudeExecutable`, `bundledClaudeExecutable` are exported for hosts.
 - **`registry.mjs`** — discovery, per-provider config, cached catalogs; a check that hangs is stopped after 60 s.
-- **`runtime.mjs`** — `structured()` and `runAgent()`: picks the provider and model, checks the call's inputs before any provider is contacted, and enforces the time limits.
+- **`runtime.mjs`** — `structured()`, `runAgent()` and `startSetup()`: picks the provider and model, checks the call's inputs before any provider is contacted, and enforces the time limits.
 
 The browser tools an apply run uses come from `@job-hound/browser-gate-mcp`, a separate package (see its README).

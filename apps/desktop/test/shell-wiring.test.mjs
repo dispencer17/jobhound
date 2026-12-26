@@ -135,12 +135,16 @@ function calls(text, name) {
 
 test("the tray offers Open in browser right under Open Job Hound, on Windows only, through a one-time link", () => {
   const tray = rust("src/tray.rs");
-  const open = tray.indexOf(`"open", "Open Job Hound"`);
-  const item = tray.indexOf(`"open-browser", "Open in browser"`);
-  assert.ok(open > 0 && item > open, "the item is made after Open Job Hound");
-  assert.match(tray.slice(open, item), /#\[cfg\(windows\)\]\s*let browser = MenuItem::with_id\(app, $/, "the item is made on Windows only");
-  assert.match(tray, /vec!\[&open\];\s*#\[cfg\(windows\)\]\s*items\.push\(&browser\);\s*(\/\/[^\n]*\s*)*let restart_at = items\.len\(\);\s*items\.push\(&autostart\);/,
-    "it is the menu's second item, and an update's restart item goes under it");
+  // The menu is what order() says (its own tests cover every mode), and Open
+  // in browser is in it only where this system has it and this computer's own
+  // server is the one shown.
+  const order = tray.slice(tray.indexOf("pub fn order("), tray.indexOf("pub enum Change"));
+  assert.match(order, /\(Open, true\),\s*\(Browser, s\.browser && !s\.connected\),\s*\(Restart, /, "the menu's second item, and an update's restart item goes under it");
+  assert.match(tray, /Shows \{ browser: cfg!\(windows\), connected: app\.state::<Shell>\(\)\.connected\(\)/, "on Windows only");
+  assert.match(tray, /let browser = MenuItem::with_id\(app, "open-browser", "Open in browser"/);
+  assert.match(tray, /\(Entry::Browser, Box::new\(browser\)\)/);
+  assert.match(tray, /let entries = order\(shows\(handle, false\)\);\s*for entry in &entries \{/, "made from order()");
+  assert.match(tray, /let want = order\(shows\(app, has\.restart\)\);\s*for change in changes\(&has\.entries, &want\)/, "and kept to it");
   assert.match(tray, /#\[cfg\(windows\)\]\s*"open-browser" => windows::browser_requested\(app\),/);
   const windows = rust("src/windows.rs");
   const requested = windows.slice(windows.indexOf("pub fn browser_requested"));
@@ -193,12 +197,13 @@ test("the program header is made in one place and sent only to the server the sh
   const where = name => sources().filter(s => calls(s.text, name).length > 0).map(s => s.file);
   assert.deepEqual(where(".local_header"), ["supervisor.rs"], "made only for ask_tasks");
   assert.deepEqual(where("probe_counting"), ["health.rs", "supervisor.rs"]);
-  assert.deepEqual(where("ask_tasks").sort(), ["supervisor.rs", "updater.rs"]);
+  assert.deepEqual(where("ask_tasks").sort(), ["supervisor.rs", "switch.rs", "updater.rs"]);
   const sup = rust("src/supervisor.rs");
   const askTasks = sup.slice(sup.indexOf("pub fn ask_tasks"));
   assert.match(askTasks.slice(0, askTasks.indexOf("\n}\n")), /shell\.local_header\(port\)[\s\S]*health::probe_counting\(port, /);
-  // The quit question and the update's ask the server this app started, on its own port.
-  for (const [file, text] of [["supervisor.rs", sup], ["updater.rs", rust("src/updater.rs")]]) {
+  // The quit question, the update's and the one before another computer's Job
+  // Hound is opened ask the server this app started, on its own port.
+  for (const [file, text] of [["supervisor.rs", sup], ["switch.rs", rust("src/switch.rs")], ["updater.rs", rust("src/updater.rs")]]) {
     assert.match(text, /let owned_port = shell\.server\.lock\(\)[^\n]*\n\s*if let Some\(port\) = owned_port \{\s*let asked = match ask::before_quit\(&(supervisor::)?ask_tasks\(&shell, port\)\)/, file);
     assert.match(text, /Before::Unknown => \{/, `${file} asks when the counts are unknown`);
   }
@@ -207,14 +212,16 @@ test("the program header is made in one place and sent only to the server the sh
   }
 });
 
-test("no log line holds a one-time link, the header or an error that may hold them", () => {
+test("no log line holds a one-time link, a pairing code, the header or an error that may hold them", () => {
   // What a log line is made of: the names a format text captures
   // ("{url}") and the arguments after it. The words of the text are fixed.
-  const secretish = /\b\w*(url|address|ticket|header|link)\w*\b(?!\.scheme\(\))/i;
+  const secretish = /\b\w*(url|address|ticket|header|link|code|typed)\w*\b(?!\.scheme\(\))/i;
   const madeOf = args => args.replace(/"(?:[^"\\]|\\.)*"/g, s => [...s.matchAll(/\{(\w+)[^}]*\}/g)].map(m => ` ${m[1]} `).join(""));
   assert.match(madeOf(`&format!("at {url} and {}", e)`), secretish, "the check sees a captured name");
   assert.match(madeOf(`&format!("at {}", url.as_str())`), secretish, "and an argument");
   assert.doesNotMatch(madeOf(`&format!("a link to the {}: address", url.scheme())`), secretish, "a scheme is fine");
+  // Another computer's address may be named, always as `computer` or
+  // `there.with_port()`: host and port, never a page of it.
   let seen = 0;
   for (const { file, text } of sources()) {
     for (const name of [".log", ".line"]) {
@@ -230,4 +237,139 @@ test("no log line holds a one-time link, the header or an error that may hold th
   assert.doesNotMatch(windows, /could not be opened: \{/);
   assert.match(windows, /b\.build\(\)\.map_err\(\|_\| "the window could not be made"\.to_string\(\)\)/, "the main window's builder error is not logged");
   assert.match(rust("src/logfile.rs"), /without_links\(text\.trim_end_matches/, "and every line goes through the backstop");
+});
+
+// ---- a computer that opens another one's Job Hound
+
+const PAGES = ["starting", "problem", "connect", "unreachable"];
+const ui = name => fs.readFileSync(path.join(SRC, "ui", name), "utf8");
+// Each command and the shell pages it answers to, as src/commands.rs has it.
+function commandPages() {
+  const text = rust("src/commands.rs");
+  const found = {};
+  for (const m of text.matchAll(/#\[tauri::command\]\s*pub (?:async )?fn (\w+)\(([^)]*)\)[^{]*\{\s*([^\n]*)/g)) {
+    assert.match(m[2], /webview: Webview/, `${m[1]} knows which page calls it`);
+    const checked = /^from_a_shell_page\(&webview, &\[([A-Z_, ]+)\]\)\?;$/.exec(m[3]);
+    assert.ok(checked, `${m[1]} checks its page before anything else`);
+    found[m[1]] = checked[1].split(",").map(p => p.trim().replace(/_PAGE$/, "").toLowerCase()).sort();
+  }
+  return found;
+}
+
+test("every command is declared, handled and granted to the shell's own windows, and each answers only to its own pages", () => {
+  const pages = commandPages();
+  const names = Object.keys(pages).sort();
+  assert.deepEqual(pages, {
+    retry: ["problem", "unreachable"],
+    open_log_folder: ["problem"],
+    quit: ["problem"],
+    connect: ["connect"],
+    cancel_connect: ["connect"],
+    change_address: ["unreachable"],
+    use_this_computer: ["connect", "problem", "unreachable"],
+    main_computer: ["unreachable"],
+  });
+  const declared = [.../commands\(&\[([\s\S]*?)\]\)/.exec(code(read("build.rs")))[1].matchAll(/"(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(declared.sort(), names, "build.rs");
+  const handled = [.../generate_handler!\[([\s\S]*?)\]/.exec(rust("src/main.rs"))[1].matchAll(/commands::(\w+)/g)].map(m => m[1]);
+  assert.deepEqual(handled.sort(), names, "main.rs");
+  const cap = JSON.parse(read("capabilities/shell-pages.json"));
+  assert.deepEqual(cap.windows, ["shell-*"]);
+  assert.deepEqual([...cap.permissions].sort(), names.map(n => `allow-${n.replaceAll("_", "-")}`).sort(), "the capability grants them and nothing else");
+  for (const n of names) assert.match(read(`permissions/autogenerated/${n}.toml`), new RegExp(`commands\\.allow = \\["${n}"\\]`));
+  assert.equal(rust("src/commands.rs").split("#[tauri::command]").length - 1, names.length, "no command was missed here");
+});
+
+test("the shell's pages call only the commands that answer to them, and load only their own files", () => {
+  const pages = commandPages();
+  const constants = [...rust("src/windows.rs").matchAll(/pub const \w+_PAGE: &str = "(\w+)\.html";/g)].map(m => m[1]);
+  assert.deepEqual(constants.sort(), [...PAGES].sort());
+  for (const page of PAGES) {
+    const html = ui(`${page}.html`);
+    assert.doesNotMatch(html, /https?:|\son\w+=|<style|style="/i, `${page}.html names no address and holds no script or style of its own`);
+    const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map(m => m[0]);
+    if (page === "starting") { assert.deepEqual(scripts, []); continue; }
+    assert.deepEqual(scripts, [`<script src="${page}.js" defer>`]);
+    const js = stripComments(ui(`${page}.js`));
+    const own = Object.keys(pages).filter(n => pages[n].includes(page)).sort();
+    const called = [...new Set([...js.matchAll(/(?:invoke|call|leave)\("(\w+)"/g)].map(m => m[1]))].sort();
+    assert.deepEqual(called, own, `${page}.js`);
+    assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|document\.write|eval\(|fetch\(/, `${page}.js shows text only`);
+  }
+});
+
+test("while desktop.json names another computer, no code can start, attach to or read this computer's own server", () => {
+  // The server is started in one place, which needs a settings::Local, and a
+  // Local is made only by Settings::mode() for a file without `connect`.
+  const starts = sources().filter(s => s.text.includes("ServerProcess::start(")).map(s => s.file);
+  assert.deepEqual(starts, ["supervisor.rs"]);
+  const sup = rust("src/supervisor.rs");
+  assert.equal(calls(sup, "ServerProcess::start").length, 1);
+  assert.match(calls(sup, "ServerProcess::start")[0], /^local, /);
+  assert.match(rust("src/server.rs"), /pub fn start\(_: &Local, /);
+  for (const f of ["boot(app: &AppHandle, local: &Local", "fallback(app: &AppHandle, local: &Local", "start_and_wait(app: &AppHandle, local: &Local", "attach_running(app: &AppHandle, _: &Local"]) {
+    assert.ok(sup.includes(`fn ${f}`), `${f}…`);
+  }
+  assert.match(sup, /Step::Boot \{ restart \} => match shell\.mode\(\) \{\s*Mode::Other => Step::Remote\(Go::Look\),\s*Mode::Unknown/);
+  const settings = rust("src/settings.rs");
+  assert.match(settings, /pub struct Local\(\(\)\);/, "no other file can make one");
+  assert.match(settings, /\(None, None\) => Mode::Own\(Local\(\(\)\)\),/);
+  assert.equal(settings.split("Local(())").length - 1, 2, "and settings.rs makes one in one place (the other is its definition)");
+  for (const { file, text } of sources()) {
+    if (file !== "settings.rs") assert.doesNotMatch(text, /Local\(\(\)\)/, `src/${file}`);
+  }
+  // What the program does instead knows nothing of this computer's server.
+  for (const file of ["remote.rs", "connect.rs"]) {
+    assert.doesNotMatch(rust(`src/${file}`), /ServerProcess|run_file|runfile|local_header|open_address|dirs\.|attach|\bboot\b|\.data\(\)|localkey/, `src/${file}`);
+  }
+  // The data folder is given out only without a `connect`.
+  assert.match(rust("src/shell.rs"), /pub fn data\(&self\) -> Option<&Path> \{\s*self\.local\(\)\?;/);
+});
+
+test("only this computer's own page is told that the program can connect, and another computer's window gets no word and no one-time link", () => {
+  const windows = rust("src/windows.rs");
+  assert.match(windows, /Site::Own\(_\) => b\.initialization_script\(DESKTOP_WORD\),/);
+  assert.equal(windows.split("DESKTOP_WORD").length - 1, 2, "named where it is made and there");
+  assert.match(/const DESKTOP_WORD: &str = "([\s\S]*?)";/.exec(windows)[1], /window\.top === window && location\.protocol === 'http:' && location\.hostname === '127\.0\.0\.1'/);
+  const remote = /pub fn open_remote[\s\S]*?\n\}/.exec(windows)[0];
+  assert.match(remote, /build_window\(app, address\.first_page\(code\), Site::Other \{/);
+  assert.doesNotMatch(remote, /entry\(|open_address/);
+});
+
+test("each time before the window goes to another computer, the way there is checked again", () => {
+  const remote = rust("src/remote.rs");
+  const open = /\nfn open\([\s\S]*?\n\}/.exec(remote)[0];
+  assert.match(open, /^\nfn open\([^)]*\) \{\s*if let Err\(trouble\) = connect::may_open\(there, shell\.own_port\(\), connect::FIND\) \{[\s\S]*?return;\s*\}/, "first of all");
+  assert.match(open, /windows::open_remote\(/);
+  assert.equal(sources().reduce((n, s) => n + s.text.split("open_remote(").length - 1, 0), 2, "called only there (the other is its definition)");
+  // What the page itself loads again (a reload, the app after an update).
+  const windows = rust("src/windows.rs");
+  assert.match(windows, /Nav::Allow => nav_site\.may_go\(&nav_app\),/);
+  assert.match(windows, /fn may_go\([^)]*\) -> bool \{\s*let Site::Other \{ there, n \} = self else \{ return true \};[\s\S]*?connect::may_open\(there, /);
+});
+
+test("a cancelled Connect is stopped before desktop.json is written, wherever the change is made", () => {
+  const sup = rust("src/supervisor.rs");
+  const leave = /fn leave_own\([\s\S]*?\n\}/.exec(sup)[0];
+  assert.match(leave, /if !press\.make\(\) \{[\s\S]*?return None;\s*\}\s*if let Err\(e\) = shell\.save_connect\(Some\(/);
+  assert.match(rust("src/remote.rs"), /if !press\.make\(\)\) \{[\s\S]*?continue;\s*\}\s*let saved = shell\.save_connect\(/);
+  // The page's X stops it as Cancel does.
+  assert.match(rust("src/windows.rs"), /WindowEvent::CloseRequested \{ \.\. \} = e \{\s*let shell = [^\n]*\n\s*if page == CONNECT_PAGE \{\s*switch::stop_connecting\(&shell\);/);
+});
+
+test("a window is forced to the front in one place, and one that comes by itself does not go through it", () => {
+  const windows = rust("src/windows.rs");
+  assert.equal(calls(windows, ".set_focus").length, 1);
+  assert.match(windows, /fn bring_forward\([^)]*\) \{[^}]*\.set_focus\(\);/);
+  assert.match(windows, /if focus \{\s*bring_forward\(&w\);\s*\} else \{\s*show_quietly\(&w\);/);
+  const remote = rust("src/remote.rs");
+  assert.match(remote, /windows::open_remote\(app, there, turn\.code\.as_ref\(\), !turn\.quiet\)/);
+  assert.match(remote, /windows::show_unreachable\(app, !turn\.quiet\)/);
+});
+
+test("on quit, before an update and before another computer is opened, what the server started is let go of", () => {
+  const sup = rust("src/supervisor.rs");
+  assert.match(/pub fn on_exit\([\s\S]*?\n\}/.exec(sup)[0], /p\.stop\(STOP_GRACE\)[\s\S]*server::end_leftovers\(LEFTOVERS, true\)/, "after the server has ended");
+  assert.match(/pub fn stop_for_update\([\s\S]*?\n\}/.exec(sup)[0], /stop_own\([\s\S]*server::end_leftovers\(LEFTOVERS, false\)/);
+  assert.match(/fn leave_own\([\s\S]*?\n\}/.exec(sup)[0], /stop_own\([\s\S]*server::end_leftovers\(LEFTOVERS, false\)/);
 });

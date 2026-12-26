@@ -373,3 +373,61 @@ describe("concurrent callers share one check", () => {
     assert.equal(alpha.state.listCalls, 0);
   });
 });
+
+describe("what a catalog entry says about installing and signing in", () => {
+  const onWindows = process.platform === "win32";
+  const installer = { win32: { url: "https://get.example.com/install.ps1", from: "get.example.com" } };
+  const PICK = ["canInstall", "installFrom", "offered", "loginCommand", "updateCommand", "signInTakesCode"];
+  const said = entry => Object.fromEntries(PICK.map(k => [k, entry[k]]));
+  const look = async (more, config = {}, opts = { probeModels: false }) => {
+    const { driver } = mockDriver("alpha", { installed: false });
+    const registry = new ProviderRegistry({ drivers: [Object.assign(driver, more)], configs: { alpha: config }, probeTimeoutMs: 60 });
+    return registry.inspectProvider("alpha", opts);
+  };
+
+  it("is always there, also for a driver that says nothing about it", async () => {
+    const nothing = { canInstall: false, installFrom: "", offered: true, loginCommand: null, updateCommand: null, signInTakesCode: false };
+    assert.deepEqual(said(await look({})), nothing);
+    assert.deepEqual(said(await look({}, { enabled: false })), nothing);
+    assert.deepEqual(said(await look({ inspect: () => { throw new Error("odd"); } })), nothing);
+    assert.deepEqual(said(await look({ inspect: () => new Promise(() => {}) })), nothing, "one that ran out of time");
+  });
+
+  it("canInstall: an installer for this system, and no path the user or a variable set", { skip: !onWindows && "the installers are for Windows" }, async () => {
+    const more = { installer, pathVariable: "JH_TEST_ALPHA_BINARY", signInTakesCode: true };
+    const free = await look(more);
+    assert.deepEqual([free.canInstall, free.installFrom, free.signInTakesCode], [true, "get.example.com", true]);
+    assert.equal((await look(more, { binaryPath: "C:\\own\\alpha.exe" })).canInstall, false);
+    assert.equal((await look(more, { binaryPath: "  " })).canInstall, true);
+    process.env.JH_TEST_ALPHA_BINARY = "C:\\own\\alpha.exe";
+    try { assert.equal((await look(more)).canInstall, false); } finally { delete process.env.JH_TEST_ALPHA_BINARY; }
+    assert.equal((await look({ installer: { darwin: installer.win32 } })).canInstall, false);
+    assert.equal((await look({ installer, inspect: () => ({ installed: false, canInstall: false }) })).canInstall, false, "the driver knows it would not help");
+    assert.equal((await look({ installer, inspect: () => { throw new Error("odd"); } })).canInstall, true);
+  });
+
+  it("the commands are copies: changing one does not change what the next caller gets", async () => {
+    const loginCommand = { command: "/bin/alpha", args: ["login"], env: { A: "1" } };
+    const { driver } = mockDriver("alpha");
+    driver.inspect = () => ({ installed: true, loginCommand, updateCommand: { command: "/bin/alpha", args: ["update"] } });
+    const registry = new ProviderRegistry({ drivers: [driver] });
+    const first = await registry.inspectProvider("alpha", { probeModels: false });
+    first.loginCommand.args.push("--elsewhere");
+    first.loginCommand.env.A = "2";
+    first.updateCommand.args.length = 0;
+    const second = await registry.inspectProvider("alpha", { probeModels: false });
+    assert.deepEqual(second.loginCommand, { command: "/bin/alpha", args: ["login"], env: { A: "1" } });
+    assert.deepEqual(second.updateCommand, { command: "/bin/alpha", args: ["update"] });
+    assert.deepEqual(loginCommand.args, ["login"]);
+  });
+
+  it("when a check runs out of time, the commands an earlier look found are kept", async () => {
+    const { driver } = mockDriver("alpha", { hang: true });
+    driver.inspect = () => ({ installed: true, loginCommand: { command: "/bin/alpha", args: ["login"] } });
+    const registry = new ProviderRegistry({ drivers: [driver], probeTimeoutMs: 60 });
+    await registry.inspectProvider("alpha", { probeModels: false });
+    const entry = await registry.inspectProvider("alpha");
+    assert.equal(entry.timedOut, true);
+    assert.deepEqual(entry.loginCommand, { command: "/bin/alpha", args: ["login"] });
+  });
+});

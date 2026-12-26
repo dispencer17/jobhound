@@ -37,7 +37,7 @@ export const PLACES = [
   { file: "package-lock.json", where: 'packages["apps/server"].version', json: ["packages", "apps/server", "version"] },
   { file: "package-lock.json", where: 'packages["apps/desktop"].version', json: ["packages", "apps/desktop", "version"] },
   { file: "apps/web/js/version.js", where: "PRODUCT_VERSION (the page's until the server answers)", find: text => matchSpan(text, /^export const PRODUCT_VERSION = "([^"\n]*)";/m) },
-  { file: "apps/web/index.html", where: "the header (#verline) before the page's script runs", find: text => matchSpan(text, /id="verline">v([^ <\n]*) · /) }
+  { file: "apps/web/index.html", where: "the footer (#verline) before the page's script runs", find: text => matchSpan(text, /id="verline">Job Hound ([^ <\n]*)</) }
 ];
 
 /** Where the first group of `re` is in `text`, from `from` on: { start, end }, or null. */

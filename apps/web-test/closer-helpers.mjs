@@ -329,7 +329,7 @@ export function openWindow(name, { as = computer(), storage = new MemStorage(), 
 /**
  * A window with the app's data layer running, as app.js starts it: state
  * loaded, sync started, connected (the feed said hello, the first full pull is
- * done, the chip says "✓ Saved"). → { name, win, chip, st, sync, kv, api }
+ * done, the chip says "Saved"). → { name, win, chip, st, sync, kv, api }
  */
 export async function appWindow(name, opts = {}) {
   const win = openWindow(name, opts);

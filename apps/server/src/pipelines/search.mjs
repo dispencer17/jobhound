@@ -73,7 +73,7 @@ const MAX_PAGE_CHECKS = 60;
 const MAX_LOCATION_REFRESH = 10;
 // Said by a search run with no setup row (data from before setups existed).
 const NO_SETUP_YET = "Your setup was never reviewed, so this search used the defaults (3-bedroom housing, no employer packs, none of your own places) " +
-  "and left the location figures on the roles you track as they are. Review your setup in ⚙ Agent → Setup, or import your setup file, before the weekly search runs.";
+  "and left the location figures on the roles you track as they are. Review your setup in Agent → Setup, or import your setup file, before the weekly search runs.";
 const CHECK_PAUSE_MS = 300;       // between two liveness fetches — serial, spaced
 const KEEP_RUNS = 10;             // run summaries kept in `agent_log`
 const KEEP_HISTORY = 40;          // dataHistory entries kept per job
@@ -995,8 +995,8 @@ export async function searchPipeline(task, ctx) {
       const reason = typeof ready.reason === "string" && ready.reason ? ready.reason : "No AI model can be reached right now.";
       const message = `${reason} The search needs an AI model to read and score postings, so it stopped before starting. ` +
         (scheduled
-          ? "Your scheduled search starts by itself as soon as a model can be reached — see AI providers & models in ⚙ Agent."
-          : "Fix this under AI providers & models in ⚙ Agent, then run the search again.");
+          ? "Your scheduled search starts by itself as soon as a model can be reached — see AI providers & models in Agent."
+          : "Fix this under AI providers & models in Agent, then run the search again.");
       task.setPhase("done", message);
       if (agent?.run_requested) store.updateSetting("agent", a => answeredBy(a, startedAt), {});
       return { ok: false, skipped: true, noModel: true, stage: ready.stage || "", message };

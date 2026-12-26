@@ -333,7 +333,7 @@ test("in a window on the computer that Job Hound no longer lets in, the panel sa
     await settle();
     const html = $("modalbox").innerHTML;
     assert.match(html, /This window isn't let in to Job Hound any more\./);
-    assert.doesNotMatch(html, /from a phone/);
+    assert.doesNotMatch(html, /from this device/);
     assert.doesNotMatch(html, /data-fe="on"|id="su-file"|id="su-again"/, "nothing it could not save");
   } finally { jh.locked = false; await api.serverHealth(true); }
 });
