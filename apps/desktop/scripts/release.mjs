@@ -375,7 +375,7 @@ function notesTemplate({ version, asset }) {
     "",
     `Download **${asset}** below and run it. Windows may say "Windows protected your PC": Job Hound has no code-signing certificate, so choose **More info**, then **Run anyway**.`,
     "",
-    "Once it is installed, Job Hound updates itself: it checks for a new version every day, and at once with **Check for updates** in its tray menu.",
+    "Once it is installed, Job Hound updates itself: it looks for a new version every four hours, and at once with **Check for updates**.",
     "",
     `\`latest.json\` is what installed copies read to find a new version, \`${asset}.sig\` is the installer's signature (Job Hound checks it against its own update key before it installs anything), and \`SHA256SUMS.txt\` lists each file's SHA-256.`,
     ""

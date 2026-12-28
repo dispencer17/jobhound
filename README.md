@@ -1,3 +1,5 @@
+<img src=".github/images/icon.png" width="72" alt="">
+
 # Job Hound
 
 Job Hound helps you look for a job. It finds openings that fit you, scores
@@ -9,7 +11,23 @@ and your resume stay in a folder on your computer. The searching, scoring and
 writing are done by an AI program you already have, on the plan you already
 pay for.
 
-**[Download Job Hound for Windows](https://github.com/dispencer17/jobhound/releases/latest)**
+**[Download Job Hound for Windows](https://github.com/dispencer17/jobhound/releases/latest)** (free and open source)
+
+![A list of seven roles, each with its city, pay, status and a match score](.github/images/list.png)
+
+## Start in five steps
+
+1. Have one of the AI programs in [What you need](#what-you-need), signed in
+   to your own plan.
+2. [Download the installer](https://github.com/dispencer17/jobhound/releases/latest): the file whose name ends in
+   `_x64-setup.exe`.
+3. Run it. Windows will warn you: click **More info**, then **Run anyway**
+   ([why](#install-it)).
+4. Answer the short walk-through: the work you want, where, and what matters
+   to you.
+5. Add a role from its link, or let the weekly search find some.
+
+Stuck? See [If something goes wrong](#if-something-goes-wrong).
 
 ## What it does
 
@@ -33,7 +51,32 @@ pay for.
   stops before sending and waits for you to approve, unless you switch that
   review off.
 
-Location research covers U.S. cities for now.
+- **Shows your way in.** Keep track of the people you know and whose turn it
+  is to write. On each role, see who could introduce you, or have your AI
+  program look for people worth writing to.
+- **Finds companies that may hire soon.** It looks for news of growth, such as
+  a new site or a big contract, often before a job is posted, and quotes the
+  article it found.
+- **Puts it on a map.** See where your roles are, or type any job title to see
+  where in the U.S. that career is and what it pays there.
+
+Location research and the map cover the U.S. for now.
+
+### A closer look
+
+The people and companies in these pictures are made up.
+
+**One role:** its scores, your way in, the pay and the city.
+![A role opened up, with scores for career, location and company, and a contact who replied yesterday](.github/images/role.png)
+
+**The map:** your roles as dots, and companies that may hire soon as diamonds.
+![A map of the United States with roles in six cities](.github/images/map.png)
+
+**Hiring soon:** each find quotes its source.
+![Three companies in the news for growth, each with a quote and a link](.github/images/hiring-soon.png)
+
+**People:** who you know, and whose turn it is.
+![A list of three contacts with when each last wrote](.github/images/people.png)
 
 ## What you need
 
@@ -75,6 +118,12 @@ Only download Job Hound from [this project's releases page](https://github.com/d
 Updates are different: each update is signed with this project's own update
 key, and Job Hound refuses any update that is not (see "Updates" below).
 
+**If there is no "Run anyway".** Some Windows 11 computers have Smart App
+Control switched on, which blocks programs without a certificate and offers no
+way past it for one program. Job Hound can't be installed there for now. We
+don't suggest switching that protection off for it. A work or school computer
+may block it too.
+
 ## First launch
 
 Job Hound opens in its own window. The first time, a short walk-through
@@ -100,7 +149,7 @@ Job Hound opens in its own window. The first time, a short walk-through
 8. **You're set.** Finish switches the weekly search on.
 
 Each step is saved when you leave it, and "Finish later" keeps your place.
-You can change all of it later in **⚙ Agent → Setup**, and run the
+You can change all of it later in **Agent → Setup**, and run the
 walk-through again from there.
 
 Closing the window does not stop Job Hound: it keeps running in the system
@@ -113,7 +162,7 @@ has **Open in browser**, which opens Job Hound in your default browser,
 
 The Job Hound on one computer can also be used from your phone and from your
 other computers. They all show the same list. On the computer Job Hound runs
-on, open **⚙ Agent → Phones and other computers**, switch it on and choose
+on, open **Agent → Phones and other computers**, switch it on and choose
 how other devices reach this computer:
 
 - **Tailscale (recommended).** Tailscale is a free app that connects your own
@@ -161,6 +210,23 @@ sees of any download, such as your computer's internet address, and that the
 request came from Tauri's updater. GitHub counts how many times each release
 file is downloaded and shows the people who run this project that count, not
 who downloaded it.
+
+## If something goes wrong
+
+- **No AI program is found, or it isn't ready.** Open **Agent** in Job Hound:
+  it shows each program and what it still needs. After you install or sign in
+  to one, look there again.
+- **The weekly search didn't run.** It runs only while Job Hound is running
+  and the computer is awake. Tick **Start when I sign in** in the tray icon's
+  menu. The search also waits until you have finished the walk-through.
+- **The window is gone.** Job Hound is still in the tray, by the clock. Click
+  its icon; Windows may keep it behind the small arrow.
+- **A page says this browser isn't let in.** Open Job Hound with **Open in
+  browser** in the tray icon's menu instead of typing the address.
+- **Something else.** [Open an issue](https://github.com/dispencer17/jobhound/issues/new/choose).
+  Everyone can read issues, so leave out anything private. The logs are in the
+  folder named below; look through one before you share any of it.
+- **A security problem.** Report it privately: see [SECURITY.md](.github/SECURITY.md).
 
 ## Where your data lives
 
@@ -272,6 +338,8 @@ npm run desktop:build     # stage the server, then the program and the installer
 
 The installer lands in `apps/desktop/src-tauri/target/release/bundle/nsis/`.
 `apps/desktop/README.md` explains the shell, the stage and how to test them.
+
+To help with the code, read [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Licence
 

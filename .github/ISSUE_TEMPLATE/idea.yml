@@ -1,0 +1,18 @@
+name: Suggest something
+description: Something Job Hound could do, or do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everyone can read what you write here.** Leave out anything private."
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The part of your job search this would help with.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
