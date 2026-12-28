@@ -3,7 +3,8 @@
 //! - main.rs registers tauri-plugin-updater only when update.rs's plan says
 //!   this build updates itself (an address and a key scripts/build.mjs put
 //!   in). No page may call the plugin: no capability names it, and the app's
-//!   window has no capability at all.
+//!   window has no capability at all. The app's page is only told what there
+//!   is to say (tell_page), and answers by going to an address nav.rs knows.
 //! - One thread, "updates", runs the timed checks and the downloads, and the
 //!   checks the tray's "Check for updates" asks for.
 //! - The installer is downloaded here, not by the plugin, from the release
@@ -92,8 +93,8 @@ struct State {
 pub struct Updates {
     endpoint: String,
     test_build: bool,
-    started_hidden: bool,
-    window_shown: AtomicBool,
+    /// A thread is offering the update now (offer).
+    offering: AtomicBool,
     restarting: AtomicBool,
     tx: Mutex<Sender<Msg>>,
     state: Mutex<State>,
@@ -103,7 +104,7 @@ pub struct Updates {
 /// did (if one was started), then, when this build updates itself and this
 /// copy is the installed one, starts the updates thread. Otherwise says once
 /// in the log why it never checks.
-pub fn setup(app: &AppHandle, plan: Plan, started_hidden: bool) {
+pub fn setup(app: &AppHandle, plan: Plan) {
     let shell = app.state::<Shell>();
     let running = app.package_info().version.clone();
     let started = shell.settings.lock().ok().and_then(|s| s.update_started.clone());
@@ -126,8 +127,7 @@ pub fn setup(app: &AppHandle, plan: Plan, started_hidden: bool) {
     app.manage(Updates {
         endpoint,
         test_build,
-        started_hidden,
-        window_shown: AtomicBool::new(false),
+        offering: AtomicBool::new(false),
         restarting: AtomicBool::new(false),
         tx: Mutex::new(tx),
         state: Mutex::new(State::default()),
@@ -145,7 +145,7 @@ pub fn auto_on(app: &AppHandle) -> bool {
     app.state::<Shell>().settings.lock().map(|s| s.updates).unwrap_or(true)
 }
 
-/// The tray's "Check for updates".
+/// The tray's "Check for updates", or the page's.
 pub fn check_now(app: &AppHandle) {
     if let Some(u) = app.try_state::<Updates>() {
         let _ = u.tx.lock().map(|tx| tx.send(Msg::Check(Trigger::Manual)));
@@ -157,7 +157,7 @@ pub fn set_auto(app: &AppHandle, on: bool) {
     let shell = app.state::<Shell>();
     shell.update_settings(|s| s.updates = on);
     shell.log(if on {
-        "Update automatically: on (a check two minutes after start, then daily)"
+        "Update automatically: on (a check two minutes after start, then every four hours)"
     } else {
         "Update automatically: off (no timed checks or background downloads; Check for updates still works)"
     });
@@ -166,13 +166,34 @@ pub fn set_auto(app: &AppHandle, on: bool) {
     }
 }
 
-/// The main window was shown: after a --hidden start the question may now
-/// be asked.
-pub fn window_shown(app: &AppHandle) {
-    let Some(u) = app.try_state::<Updates>() else { return };
-    if !u.window_shown.swap(true, Ordering::SeqCst) {
-        maybe_ask(app);
+/// The main window's page has loaded: it is told that this program updates
+/// itself (its Check for updates shows then), and of an update that waits.
+/// Safe to call on the main thread (the work moves off it).
+pub fn page_loaded(app: &AppHandle) {
+    if available(app) {
+        offer(app);
     }
+}
+
+/// How often the app's page is asked to take the news before it counts as
+/// one that cannot (it may still be starting), and the wait between.
+const PAGE_TRIES: u32 = 8;
+const PAGE_WAIT: Duration = Duration::from_secs(1);
+
+/// Hand the app's page what there is to say. → whether it shows it. Off the
+/// main thread (the page's answer comes through it).
+fn tell_page(app: &AppHandle, said: Option<&str>, asked: bool) -> bool {
+    let Some(w) = windows::main_window(app) else { return false };
+    let u = app.state::<Updates>();
+    let ready = u.state.lock().ok().and_then(|s| s.ready.as_ref().map(|r| r.version.clone()));
+    let notes = ready.as_ref().and_then(|v| update::notes_page(&u.endpoint, v));
+    let (tx, rx) = mpsc::channel();
+    let call = update::page_call(ready.as_ref(), notes.as_deref(), said, asked);
+    w.eval_with_callback(call, move |answer| {
+        let _ = tx.send(answer == "true");
+    })
+    .is_ok()
+        && rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
 }
 
 #[cfg(windows)]
@@ -202,7 +223,7 @@ fn run(app: AppHandle, rx: Receiver<Msg>) {
         u.endpoint,
         if u.test_build { " (an update test build)" } else { "" },
         if auto {
-            format!("the first check in {} s, then daily", first.as_secs())
+            format!("the first check in {} s, then every four hours", first.as_secs())
         } else {
             "Update automatically is off: no timed checks (Check for updates still works)".to_string()
         }
@@ -278,7 +299,10 @@ fn check(app: &AppHandle, trigger: Trigger) {
         Err(why) => (Checked::Failed(why), None),
     };
     let (next, said) = update::after_check(trigger, &checked, &running, auto_on(app), ready.as_ref());
-    say(app, &said);
+    say(app, trigger, &said);
+    if let (Next::Download(v), Trigger::Manual) = (&next, trigger) {
+        tell_page(app, Some(&format!("Downloading Job Hound {v}.")), true);
+    }
     if let (Next::Download(version), Some(up)) = (next, update) {
         download(app, trigger, up, version);
     }
@@ -292,9 +316,20 @@ fn trouble(e: &tauri_plugin_updater::Error) -> String {
     }
 }
 
-fn say(app: &AppHandle, said: &update::Said) {
-    app.state::<Shell>().log(&said.log);
-    if let Some(n) = &said.notice {
+/// The log line, and the notice if there is one: in the app's page after a
+/// check the user asked for (an update that is ready shows there as its card,
+/// so without the words), and as a Windows notice unless the user is looking
+/// at the page that shows it.
+fn say(app: &AppHandle, trigger: Trigger, said: &update::Said) {
+    let shell = app.state::<Shell>();
+    shell.log(&said.log);
+    let Some(n) = &said.notice else { return };
+    let waits = app.state::<Updates>().state.lock().is_ok_and(|s| s.ready.is_some());
+    let words = if waits { "" } else { n.as_str() };
+    let shown = tell_page(app, Some(words), trigger == Trigger::Manual);
+    if shown && windows::in_front(app) == Some(true) {
+        shell.log(&format!("shown in the app's page: {n}"));
+    } else {
         notify(app, n);
     }
 }
@@ -320,10 +355,10 @@ fn download(app: &AppHandle, trigger: Trigger, up: Update, version: Version) {
             Err(Trouble::Failed(why)) => Fetched::Failed(why),
         },
     };
-    say(app, &update::after_download(trigger, &version, &fetched));
+    say(app, trigger, &update::after_download(trigger, &version, &fetched));
     if fetched == Fetched::Ready {
         tray::offer_restart(app, Some(&update::restart_item(&version)));
-        maybe_ask(app);
+        offer(app);
     }
 }
 
@@ -393,41 +428,76 @@ fn forget_ready(app: &AppHandle) {
     remove_downloads(app);
 }
 
-/// Ask "Restart to update now?" if update::ask_when says so.
-fn maybe_ask(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    let u = app.state::<Updates>();
-    let version = {
-        let Ok(mut s) = u.state.lock() else { return };
-        let Some(version) = s.ready.as_ref().map(|r| r.version.clone()) else { return };
-        match update::ask_when(&version, &s.asked, u.started_hidden, u.window_shown.load(Ordering::SeqCst)) {
-            Ask::NotAgain => return,
-            Ask::WhenTheWindowShows => {
-                if !std::mem::replace(&mut s.said_waiting, true) {
-                    shell.log(&format!("update {version}: the question waits until the window is first shown (started in the tray only)"));
-                }
-                return;
-            }
-            Ask::Now => {
-                s.asked.push(version.clone());
-                version
-            }
-        }
-    };
+/// Tell the app's page how things stand, on a thread of its own: an update
+/// that is ready shows as its card there. When one is ready and the page does
+/// not take it, or only a page of the shell's is up, ask in a question.
+fn offer(app: &AppHandle) {
+    if app.state::<Updates>().offering.swap(true, Ordering::SeqCst) {
+        return; // the one under way tells the page that is there by then
+    }
     let app = app.clone();
-    let _ = thread::Builder::new().name("update-question".into()).spawn(move || {
-        let shell = app.state::<Shell>();
-        if shell.quitting() {
-            return;
-        }
-        let (restart, answer) = ask::restart_to_update(&app, &update::question(&version));
-        shell.log(&format!("the update question was answered: {answer}"));
-        if restart {
-            restart_to_update(&app, "the update question");
-        } else {
-            shell.log(&format!("update {version} waits: the tray menu has \u{201c}{}\u{201d}", update::restart_item(&version)));
+    let _ = thread::Builder::new().name("update-offer".into()).spawn(move || {
+        let question = offer_in_the_page(&app);
+        app.state::<Updates>().offering.store(false, Ordering::SeqCst);
+        if let Some(version) = question {
+            ask_in_a_question(&app, &version);
         }
     });
+}
+
+/// → the version to ask about in a question instead.
+fn offer_in_the_page(app: &AppHandle) -> Option<Version> {
+    let shell = app.state::<Shell>();
+    let u = app.state::<Updates>();
+    for tried in 0..=PAGE_TRIES {
+        if shell.quitting() {
+            return None;
+        }
+        let page = windows::main_window(app).is_some() && tried < PAGE_TRIES;
+        let how = {
+            let mut s = u.state.lock().ok()?;
+            let version = s.ready.as_ref().map(|r| r.version.clone());
+            version.map(|v| {
+                let how = update::ask_how(&v, &s.asked, page, windows::any_open(app));
+                if how == Ask::WithAQuestion {
+                    s.asked.push(v.clone());
+                }
+                let first_wait = how == Ask::WhenAWindowOpens && !std::mem::replace(&mut s.said_waiting, true);
+                (v, how, first_wait)
+            })
+        };
+        match how {
+            Some((v, Ask::WithAQuestion, _)) => return Some(v),
+            Some((_, Ask::NotAgain, _)) => return None,
+            Some((v, Ask::WhenAWindowOpens, first)) => {
+                if first {
+                    shell.log(&format!("update {v}: it is offered once the window is open"));
+                }
+                return None;
+            }
+            Some((v, Ask::InThePage, _)) => {
+                if tell_page(app, None, false) {
+                    shell.log(&format!("update {v}: offered in the app's page"));
+                    return None;
+                }
+            }
+            None if !page || tell_page(app, None, false) => return None,
+            None => {}
+        }
+        thread::sleep(PAGE_WAIT);
+    }
+    None
+}
+
+fn ask_in_a_question(app: &AppHandle, version: &Version) {
+    let shell = app.state::<Shell>();
+    let (restart, answer) = ask::restart_to_update(app, &update::question(version));
+    shell.log(&format!("the update question was answered: {answer}"));
+    if restart {
+        restart_to_update(app, "the update question");
+    } else {
+        shell.log(&format!("update {version} waits: the tray menu has \u{201c}{}\u{201d}", update::restart_item(version)));
+    }
 }
 
 /// "Restart now", or the tray's "Restart to update to <v>". Safe to call on
@@ -444,10 +514,13 @@ pub fn restart_to_update(app: &AppHandle, why: &'static str) {
             Ok(Some(())) => {} // the app is ending
             Ok(None) => {
                 u.restarting.store(false, Ordering::SeqCst);
+                tell_page(&app, Some(""), false); // its card's buttons work again
             }
             Err(e) => {
                 shell.log(&format!("restart to update: {e}"));
-                notify(&app, &format!("Couldn't update Job Hound: {e}."));
+                let words = format!("Couldn't update Job Hound: {e}.");
+                notify(&app, &words);
+                tell_page(&app, Some(&words), false);
                 u.restarting.store(false, Ordering::SeqCst);
             }
         }

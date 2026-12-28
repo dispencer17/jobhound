@@ -11,10 +11,10 @@
 // browser. Ship a change to the web app: bump APP_BUILD, APP_DATE and
 // APP_NOTE here, the VERSION line in sw.js, and the two stamps in index.html
 // (verline and verfoot), all together. apps/web-test/smoke.mjs checks they agree.
-export const PRODUCT_VERSION = "0.2.0";
-export const APP_BUILD = "38";
-export const APP_DATE = "2026-12-26";
-export const APP_NOTE = "A calmer look, with people, the map and hiring soon";
+export const PRODUCT_VERSION = "0.3.0";
+export const APP_BUILD = "39";
+export const APP_DATE = "2026-12-27";
+export const APP_NOTE = "New versions are offered inside the app";
 
 /** The footer's first line: the product version (the server's, when known). */
 export function versionLine(product = PRODUCT_VERSION) {

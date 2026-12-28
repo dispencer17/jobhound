@@ -50,7 +50,7 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 use crate::connect::{self, Address, Code};
 use crate::nav::{self, Nav, NewWindow};
 use crate::shell::{notify, notify_as, Load, Msg, Phase, Problem, Shell};
-use crate::switch;
+use crate::{switch, updater};
 
 pub const MAIN: &str = "main";
 const SHELL_PREFIX: &str = "shell-";
@@ -218,10 +218,6 @@ pub fn open_main(app: &AppHandle, port: u16) -> Result<(), String> {
     for w in passing_windows(app) {
         let _ = w.destroy();
     }
-    if result.is_ok() {
-        // After a start in the tray only, an update's question waits for this.
-        crate::updater::window_shown(app);
-    }
     result
 }
 
@@ -260,7 +256,6 @@ pub fn open_remote(app: &AppHandle, address: &Address, code: Option<&Code>, focu
     for w in passing_windows(app) {
         let _ = w.destroy();
     }
-    crate::updater::window_shown(app);
     Ok(())
 }
 
@@ -390,6 +385,20 @@ fn connect_asked(app: &AppHandle) {
     if shell.ticket_limit.lock().is_ok_and(|mut l| l.allow(Instant::now()).is_ok()) {
         shell.log("the app's page asked for the connect page");
         connect_requested(app);
+    }
+}
+
+/// The app's page asked to restart to update, or to check for one: as often
+/// as ticket_limit allows.
+fn update_asked(app: &AppHandle, restart: bool) {
+    let shell = app.state::<Shell>();
+    if !shell.ticket_limit.lock().is_ok_and(|mut l| l.allow(Instant::now()).is_ok()) {
+        return;
+    }
+    if restart {
+        updater::restart_to_update(app, "the app's page");
+    } else {
+        updater::check_now(app);
     }
 }
 
@@ -568,7 +577,7 @@ fn build_shell(app: &AppHandle, page: &'static str, script: Option<String>, (wid
                 false
             }
             // The shell's pages never go to the server, so never through a ticket.
-            Nav::Refuse | Nav::Ticket | Nav::Connect => {
+            Nav::Refuse | Nav::Ticket | Nav::Connect | Nav::UpdateRestart | Nav::UpdateCheck => {
                 nav_app.state::<Shell>().log(&format!("refused a navigation in a shell window to {}", url.scheme()));
                 false
             }
@@ -701,6 +710,10 @@ fn build_window(app: &AppHandle, first_url: Url, site: Site, focus: bool) -> Res
                 connect_asked(&nav_app);
                 false
             }
+            Nav::UpdateRestart | Nav::UpdateCheck => {
+                update_asked(&nav_app, nav_site.navigation(&nav_app, url) == Nav::UpdateRestart);
+                false
+            }
         })
         .on_new_window(move |url, _features| {
             let server = new_site.server(&new_app);
@@ -729,7 +742,14 @@ fn build_window(app: &AppHandle, first_url: Url, site: Site, focus: bool) -> Res
             _ => PermissionResponse::Default,
         });
     b = match &site {
-        Site::Own(_) => b.initialization_script(DESKTOP_WORD),
+        Site::Own(_) => {
+            let load_app = app.clone();
+            b.initialization_script(DESKTOP_WORD).on_page_load(move |_, load| {
+                if load.event() == PageLoadEvent::Finished {
+                    updater::page_loaded(&load_app);
+                }
+            })
+        }
         Site::Other { there, n } => {
             let (origin, n) = (there.base().origin().ascii_serialization(), *n);
             let load_app = app.clone();
@@ -740,6 +760,9 @@ fn build_window(app: &AppHandle, first_url: Url, site: Site, focus: bool) -> Res
             // however long a slow network takes for the rest of it.
             b.on_page_load(move |w, load| {
                 let finished = load.event() == PageLoadEvent::Finished;
+                if finished {
+                    updater::page_loaded(&load_app);
+                }
                 let (app, origin) = (load_app.clone(), origin.clone());
                 let _ = w.eval_with_callback("location.origin", move |shows| {
                     let came = serde_json::from_str::<String>(&shows).is_ok_and(|o| o == origin);

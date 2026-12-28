@@ -398,10 +398,11 @@ GitHub repository carries the Windows installer, its signature (`.sig`) and
   Windows program. There is no Windows code-signing certificate (decided):
   SmartScreen may warn on a first install from the browser; an update the
   app downloads itself carries no mark of the web.
-- **When.** Two minutes after start, then once a day while it runs, and
-  whenever the tray's **Check for updates** is picked. A timed check that
+- **When.** Two minutes after start, then every four hours while it runs,
+  and whenever **Check for updates** is picked, at the foot of the app's page
+  or in the tray menu. A timed check that
   fails writes one line in desktop.log and shows nothing; Check for updates
-  always ends with a notice ("You have the newest version of Job Hound
+  always ends with an answer in the page or a notice ("You have the newest version of Job Hound
   (0.1.0).", "Couldn't check for updates: …").
 - **Update automatically**, a tick in the tray menu (`"updates"` in
   desktop.json, on unless it says `false`): off stops the timed checks and
@@ -409,11 +410,17 @@ GitHub repository carries the Windows installer, its signature (`.sig`) and
 - **Ready.** A newer version is downloaded in the background into the
   app's own local folder, `%LOCALAPPDATA%\com.jobhound.desktop\updates` (not
   the shared temporary folder, where another program could swap the file
-  before it runs), then one notice and one question:
-  "Job Hound <version> is ready. Restart to update now?" (**Restart now** /
-  **Later**), asked once per version in a run. After a start in the tray only
-  (`--hidden`, as at sign-in) the question waits until the window is first
-  shown, so it never takes the focus at sign-in. **Later** keeps **Restart to
+  before it runs). Then the app's page shows a card: "Job Hound <version> is
+  ready" (**Restart now** / **Later** / **What's new**). With no window open
+  a notice says so, and the card comes with the next window, so nothing takes
+  the focus at sign-in. The program hands the page the news
+  (`window.__JH_UPDATES__`, `apps/web/js/appupdate.js`) and the page answers
+  by going to `/desktop/update-restart` or `/desktop/update-check`, which
+  `nav.rs` catches; the page still can call no command. A page that does not
+  take the news within eight seconds (an older one, from a main computer not
+  updated yet) gets the question "Job Hound <version> is ready. Restart to
+  update now?" in a window of its own, once per version in a run.
+  **Later** keeps **Restart to
   update to <version>** in the tray menu. If the downloaded file is gone by
   then, the update is no longer ready and the next check downloads it
   again.
@@ -480,10 +487,12 @@ serves `latest.json` and the installers from `127.0.0.1`, and checks, each
 run with its own folders and port: an offer of the running version (nothing
 downloaded), a tampered installer and one signed for another version (both
 refused, the old version keeps running), Update automatically off (no timed
-check; Check for updates from the tray menu finds, downloads and asks;
-Later keeps the old version and the tray item; the question is not asked
-twice; the tick switches back on), a start in the tray only (the question
-waits for the window), a running task (the quit question; Keep running
+check; Check for updates in the page and in the tray menu works, and the
+update shows as a card in the page; Later keeps the old version and the tray
+item, and the card stays away until asked for; the tick switches back on), a
+start in the tray only (the card waits for the window), a page that cannot
+show the card (the question instead) with a running task (the quit question;
+Keep running
 cancels), an installer that fails (the old version starts again and says
 so), and Restart now (the server is gone before the installer runs, the new
 version starts by itself, its server reports the new version, the old

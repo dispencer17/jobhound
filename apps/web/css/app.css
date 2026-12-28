@@ -271,6 +271,11 @@ ol.steps{padding-left:20px;margin:0 0 20px;display:grid;gap:8px}ol.steps .d{disp
   transform:translate(-50%,8px);opacity:0;visibility:hidden;transition:opacity 160ms,transform 160ms var(--ease),visibility 0s 160ms}
 .toast.show,.agtoast.show{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
 body:has(.overlay.open) :is(.toast,.agtoast){visibility:hidden} /* never cover a dialog's buttons */
+.appupdate{position:fixed;right:16px;bottom:16px;z-index:120;width:340px;max-width:calc(100vw - 32px);padding:14px 16px;
+  background:var(--raised);border:1px solid var(--accent);border-radius:var(--r-lg)}
+.appupdate[hidden]{display:none}.appupdate p{margin:0 0 8px}.appupdate .agrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:4px 0 0}
+body:has(.overlay.open) .appupdate{visibility:hidden}
+@media (max-width:900px){.appupdate{bottom:auto;top:16px}} /* clear of the messages at the bottom */
 .foot{margin-top:28px;font-size:var(--fs-s);display:flex;flex-wrap:wrap;gap:4px 16px}
 
 /* map (map.js): your roles are dots in the accent, brighter for a better match.

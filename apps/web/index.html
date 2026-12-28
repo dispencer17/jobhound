@@ -93,15 +93,20 @@
 </div>
 
 <footer class="foot">
-  <span id="verline">Job Hound 0.2.0</span>
-  <span id="verfoot">build 38, 2026-12-26</span>
+  <span id="verline">Job Hound 0.3.0</span>
+  <span id="verfoot">build 39, 2026-12-27</span>
   <span>Last edited <span id="lastedited">—</span></span>
+  <button class="linkbtn" type="button" id="appupdatelink" hidden>Check for updates</button>
+  <span id="appupdatesaid" role="status"></span>
 </footer>
 
 <div class="toast" id="updatetoast">
   <span id="updatemsg">A new version is available.</span>
   <button class="btn primary" id="updatebtn">Refresh</button>
 </div>
+
+<!-- a new version of the program (js/appupdate.js) -->
+<div aria-live="polite"><section class="appupdate" id="appupdate" aria-label="Update" hidden></section></div>
 
 <!-- general-purpose modal -->
 <div class="overlay" id="overlay">

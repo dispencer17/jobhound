@@ -19,6 +19,7 @@ import { initSignals } from "./signals.js";
 import { on } from "./util.js";
 import { versionLine, footLine, APP_NOTE } from "./version.js";
 import { watchForUpdate } from "./update.js";
+import { initAppUpdate } from "./appupdate.js";
 
 // The same lines index.html carries; render.js puts the server's own version
 // in the header once it answers.
@@ -100,6 +101,8 @@ const showUpdated = () => {
 };
 document.getElementById("updatebtn").addEventListener("click", reload);
 watchForUpdate({ show: showUpdated });
+// A new release of the program itself: the desktop program tells its own page.
+initAppUpdate();
 
 if (window.isSecureContext && "serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;

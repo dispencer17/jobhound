@@ -8,16 +8,19 @@
 //! no variable, no argument, no file beside the program. A build without an
 //! address never checks and shows no update controls.
 //!
-//! - Checks: two minutes after start, then once a day, while "Update
+//! - Checks: two minutes after start, then every four hours, while "Update
 //!   automatically" is on (desktop.json "updates", default on); and whenever
 //!   the user picks "Check for updates" in the tray menu.
 //! - Only a newer version is taken. It is downloaded in the background and
 //!   its signature checked against the key; the signature must also name the
 //!   version latest.json announced (requireSignedVersion), so an old signed
 //!   installer cannot be offered under a new number.
-//! - When it is ready: one notice and one question, "Job Hound <v> is ready.
-//!   Restart to update now?", asked once per version per run, and after a
-//!   --hidden start (the sign-in start) not before the window is first shown.
+//! - When it is ready, the app's page shows a card for it (Restart now,
+//!   Later), each time the page loads until the user picks Later. Without a
+//!   window open it waits for one; a Windows notice and the tray menu say so
+//!   meanwhile. A page that cannot show it (an older one, from a main computer
+//!   not updated yet) gets the question "Job Hound <v> is ready. Restart to
+//!   update now?" instead, once per version per run.
 //! - A timed check that fails is one log line; a check the user asked for
 //!   always ends with a notice saying what happened.
 
@@ -37,8 +40,8 @@ pub const FIRST_CHECK: Duration = Duration::from_secs(2 * 60);
 /// The first timed check of an update test build, so scripts/verify-update.mjs
 /// need not wait two minutes for each run.
 pub const TEST_FIRST_CHECK: Duration = Duration::from_secs(5);
-/// Then once a day.
-pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Then every four hours.
+pub const EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 /// The longest the updates thread sleeps before it looks at the clock again
 /// (the computer may sleep, the clock may be changed).
 pub const LONGEST_NAP: Duration = Duration::from_secs(60);
@@ -46,7 +49,7 @@ pub const LONGEST_NAP: Duration = Duration::from_secs(60);
 /// What a check was started by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
-    /// Two minutes after start, then daily.
+    /// Two minutes after start, then every four hours.
     Timed,
     /// "Check for updates" in the tray menu.
     Manual,
@@ -178,7 +181,7 @@ pub fn installed_here(exe_dir: &Path, install_location: Option<&str>) -> Result<
 // ---------- when to check ----------
 
 /// When the next timed check is due: none while "Update automatically" is
-/// off; the first a little after start; then a day after the last. A last
+/// off; the first a little after start; then EVERY after the last. A last
 /// check "in the future" (the clock was put back) makes one due now.
 pub fn next_check(auto: bool, now: SystemTime, started: SystemTime, last: Option<SystemTime>, first: Duration) -> Option<SystemTime> {
     if !auto {
@@ -419,22 +422,49 @@ pub fn looks_like_installer(bytes: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
-    Now,
-    /// Started with --hidden and the window has not been shown yet.
-    WhenTheWindowShows,
+    /// The app's page is open: its card.
+    InThePage,
+    /// Only a page of the shell's is up (the app could not start, or the main
+    /// computer is away), or the app's page did not take it: a question.
+    WithAQuestion,
+    /// No window: the card comes with the next one. (A question out of
+    /// nowhere, or right after signing in, would take the user's focus.)
+    WhenAWindowOpens,
     /// Already asked about this version in this run.
     NotAgain,
 }
 
-pub fn ask_when(version: &Version, asked: &[Version], started_hidden: bool, window_shown: bool) -> Ask {
-    if asked.contains(version) {
+/// How to offer `version` now. `app_page`: the main window is open and may
+/// still take the card; `any_window`: some window of ours is.
+pub fn ask_how(version: &Version, asked: &[Version], app_page: bool, any_window: bool) -> Ask {
+    if app_page {
+        Ask::InThePage
+    } else if !any_window {
+        Ask::WhenAWindowOpens
+    } else if asked.contains(version) {
         Ask::NotAgain
-    } else if started_hidden && !window_shown {
-        // A dialog right after signing in would take the user's focus.
-        Ask::WhenTheWindowShows
     } else {
-        Ask::Now
+        Ask::WithAQuestion
     }
+}
+
+/// The call that hands the app's page what there is to say (web/js/
+/// appupdate.js), as JavaScript whose value is true when the page shows it.
+/// Everything in it goes through JSON, so no text can end up as code.
+pub fn page_call(ready: Option<&Version>, notes: Option<&str>, said: Option<&str>, asked: bool) -> String {
+    let msg = serde_json::json!({
+        "ready": ready.map(|v| v.to_string()).unwrap_or_default(),
+        "notes": notes.unwrap_or_default(),
+        "said": said, // null: not an answer, so what the page says stays
+        "asked": asked,
+    });
+    format!("typeof window.__JH_UPDATES__ === 'function' && window.__JH_UPDATES__({msg}) === true")
+}
+
+/// The page of `version`'s release, for "What's new"; none in a test build.
+pub fn notes_page(endpoint: &str, version: &Version) -> Option<String> {
+    let base = endpoint.strip_suffix("/latest/download/latest.json").filter(|_| is_release_endpoint(endpoint))?;
+    Some(format!("{base}/tag/v{version}"))
 }
 
 pub fn question(version: &Version) -> String {
@@ -945,17 +975,35 @@ mod tests {
 
     #[test]
     fn the_question_is_asked_once_per_version_per_run() {
-        assert_eq!(ask_when(&v("0.2.0"), &[], false, false), Ask::Now);
-        assert_eq!(ask_when(&v("0.2.0"), &[v("0.2.0")], false, true), Ask::NotAgain);
+        assert_eq!(ask_how(&v("0.2.0"), &[], false, true), Ask::WithAQuestion);
+        assert_eq!(ask_how(&v("0.2.0"), &[v("0.2.0")], false, true), Ask::NotAgain);
         // A newer version than the one asked about is asked about.
-        assert_eq!(ask_when(&v("0.3.0"), &[v("0.2.0")], false, true), Ask::Now);
+        assert_eq!(ask_how(&v("0.3.0"), &[v("0.2.0")], false, true), Ask::WithAQuestion);
     }
 
     #[test]
-    fn after_a_hidden_start_the_question_waits_for_the_window() {
-        assert_eq!(ask_when(&v("0.2.0"), &[], true, false), Ask::WhenTheWindowShows);
-        assert_eq!(ask_when(&v("0.2.0"), &[], true, true), Ask::Now);
-        assert_eq!(ask_when(&v("0.2.0"), &[v("0.2.0")], true, false), Ask::NotAgain);
+    fn an_update_is_offered_in_the_page_and_waits_for_a_window() {
+        assert_eq!(ask_how(&v("0.2.0"), &[], true, true), Ask::InThePage);
+        // The page keeps "Later" itself: it is told each time it loads.
+        assert_eq!(ask_how(&v("0.2.0"), &[v("0.2.0")], true, true), Ask::InThePage);
+        assert_eq!(ask_how(&v("0.2.0"), &[], false, false), Ask::WhenAWindowOpens);
+        assert_eq!(ask_how(&v("0.2.0"), &[v("0.2.0")], false, false), Ask::WhenAWindowOpens);
+    }
+
+    #[test]
+    fn what_the_page_is_told_is_data_never_code() {
+        let call = page_call(Some(&v("0.2.0")), None, Some("it's \"odd\"\n</script>`${1}`"), true);
+        let json = call.split_once("__JH_UPDATES__(").unwrap().1.strip_suffix(") === true").unwrap();
+        let msg: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(msg, json!({ "ready": "0.2.0", "notes": "", "said": "it's \"odd\"\n</script>`${1}`", "asked": true }));
+        assert!(page_call(None, None, None, false).contains("\"ready\":\"\""));
+    }
+
+    #[test]
+    fn whats_new_is_the_releases_own_page() {
+        let from = "https://github.com/someone/job-hound-releases/releases/latest/download/latest.json";
+        assert_eq!(notes_page(from, &v("0.2.0")).as_deref(), Some("https://github.com/someone/job-hound-releases/releases/tag/v0.2.0"));
+        assert_eq!(notes_page("http://127.0.0.1:18999/latest.json", &v("0.2.0")), None);
     }
 
     #[test]

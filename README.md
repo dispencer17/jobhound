@@ -144,13 +144,14 @@ only be changed there.
 
 ## Updates
 
-Job Hound checks for a new version two minutes after it starts and then once
-a day, while **Update automatically** is ticked in the tray icon's menu (it is
-ticked unless you untick it). **Check for updates**, in the same menu, checks
-at once. A new version is downloaded in the background, its signature is
-checked against this project's update key, and Job Hound then asks whether to
-restart and update now; if you say not now, **Restart to update to**
-(and the new version's number) waits in the tray icon's menu.
+Job Hound checks for a new version two minutes after it starts and then every
+four hours, while **Update automatically** is ticked in the tray icon's menu (it is
+ticked unless you untick it). **Check for updates**, in the same menu and at the
+foot of the app's page, checks at once. A new version is downloaded in the background, its signature is
+checked against this project's update key, and a card in the app then says it
+is ready. Press **Restart now**, or **Later**: then **Restart to update to**
+(and the new version's number) waits at the foot of the page and in the tray
+icon's menu.
 
 **What is sent:** to check, Job Hound downloads one small public file,
 `latest.json`, from this project's newest release on GitHub; to update, it

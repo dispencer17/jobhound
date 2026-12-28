@@ -18,6 +18,12 @@
 //! where the walk-through's link for a second computer goes. The server has
 //! no such page. It is not loaded; the shell opens its connect page.
 //!
+//! Two more are the shell's, on whichever server the main window shows:
+//! `/desktop/update-restart` and `/desktop/update-check`, where the page's
+//! update card and its Check for updates go (updater.rs). They carry nothing:
+//! the most a page can do with them is what the tray menu offers, install the
+//! update that was already downloaded and checked, or look for one.
+//!
 //! A main window made for another computer's Job Hound (connect.rs) stays on
 //! that one address (remote_navigation). Other sites open in the default
 //! browser and downloads are saved as above, but nothing of this computer's
@@ -47,6 +53,10 @@ pub enum Nav {
     /// `/desktop/connect` of the server's: refuse it, and open the shell's
     /// connect page.
     Connect,
+    /// The page's "Restart now": refuse it, and restart to update.
+    UpdateRestart,
+    /// The page's "Check for updates": refuse it, and check.
+    UpdateCheck,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +76,9 @@ pub enum NewWindow {
 
 /// The path on the server's origin that means the shell's connect page.
 pub const CONNECT_PATH: &str = "/desktop/connect";
+/// The paths on the shown server's origin that mean the shell's updates.
+pub const UPDATE_RESTART_PATH: &str = "/desktop/update-restart";
+pub const UPDATE_CHECK_PATH: &str = "/desktop/update-check";
 
 /// http://127.0.0.1:<port>/
 pub fn server_url(port: u16) -> Url {
@@ -98,7 +111,7 @@ pub fn main_navigation(url: &Url, server: &Url) -> Nav {
         } else if is_connect(url) {
             Nav::Connect
         } else {
-            Nav::Allow
+            for_updates(url).unwrap_or(Nav::Allow)
         }
     } else if for_the_browser(url) {
         Nav::Browser
@@ -113,6 +126,8 @@ pub fn main_new_window(url: &Url, server: &Url) -> NewWindow {
             NewWindow::Download
         } else if is_connect(url) {
             NewWindow::Connect
+        } else if for_updates(url).is_some() {
+            NewWindow::Refuse
         } else {
             NewWindow::Ticket
         }
@@ -130,7 +145,7 @@ pub fn remote_navigation(url: &Url, there: &Url) -> Nav {
         if is_open(url) {
             Nav::Refuse
         } else {
-            Nav::Allow
+            for_updates(url).unwrap_or(Nav::Allow)
         }
     } else if for_the_browser(url) {
         Nav::Browser
@@ -192,6 +207,15 @@ fn is_open(url: &Url) -> bool {
 
 fn is_connect(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.path() == CONNECT_PATH
+}
+
+/// What an address of the page's update card means, or None for any other.
+fn for_updates(url: &Url) -> Option<Nav> {
+    match (url.scheme(), url.path()) {
+        ("http" | "https", UPDATE_RESTART_PATH) => Some(Nav::UpdateRestart),
+        ("http" | "https", UPDATE_CHECK_PATH) => Some(Nav::UpdateCheck),
+        _ => None,
+    }
 }
 
 /// Whether `url` is one of the shell's own `pages` ("problem.html"), served
@@ -439,6 +463,21 @@ mod tests {
     }
 
     const THERE: &str = "http://100.64.0.10:8787/";
+
+    #[test]
+    fn the_update_card_reaches_the_shell_from_the_shown_server_only() {
+        for (base, go) in [(server_url(8787), main_navigation as fn(&Url, &Url) -> Nav), (u(THERE), remote_navigation)] {
+            let at = |path: &str| base.join(path).unwrap();
+            assert_eq!(go(&at("/desktop/update-restart"), &base), Nav::UpdateRestart);
+            assert_eq!(go(&at("/desktop/update-check"), &base), Nav::UpdateCheck);
+            for other in ["/desktop/update-restart/", "/desktop/update", "/x/desktop/update-check", "/?/desktop/update-check"] {
+                assert_eq!(go(&at(other), &base), Nav::Allow, "{other}");
+            }
+            assert_eq!(go(&u("https://example.com/desktop/update-restart"), &base), Nav::Browser);
+        }
+        assert_eq!(main_new_window(&u("http://127.0.0.1:8787/desktop/update-restart"), &server_url(8787)), NewWindow::Refuse);
+        assert_eq!(remote_new_window(&u("http://100.64.0.10:8787/desktop/update-restart"), &u(THERE)), NewWindow::Refuse);
+    }
 
     #[test]
     fn a_connected_window_stays_on_the_other_computers_address() {

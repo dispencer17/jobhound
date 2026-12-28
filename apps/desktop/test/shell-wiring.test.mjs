@@ -66,6 +66,17 @@ test("updates are driven from the shell's Rust only: no capability lets a page c
   assert.doesNotMatch(code(read("Cargo.toml")), /tauri-plugin-process/);
 });
 
+test("the app's page is told of an update as data only, and can answer only through the two addresses", () => {
+  const updater = rust("src/updater.rs");
+  assert.equal(updater.split("eval_with_callback(").length - 1, 1, "one place speaks to the page");
+  assert.match(updater, /let call = update::page_call\([^;]*;\s*w\.eval_with_callback\(call, /, "through page_call, which puts everything through JSON");
+  const page = read("../../web/js/appupdate.js");
+  for (const name of ["UPDATE_RESTART_PATH", "UPDATE_CHECK_PATH"]) {
+    const at = new RegExp(`pub const ${name}: &str = "([^"]+)"`).exec(rust("src/nav.rs"))[1];
+    assert.ok(page.includes(`"${at}"`), `the page goes to ${at}`);
+  }
+});
+
 test("the shell's code never names the update test build's product: that name is the test build's mark", () => {
   // scripts/build.mjs refuses a real build whose program holds the test
   // product name, which only a test build's config puts in.
@@ -328,7 +339,7 @@ test("while desktop.json names another computer, no code can start, attach to or
 
 test("only this computer's own page is told that the program can connect, and another computer's window gets no word and no one-time link", () => {
   const windows = rust("src/windows.rs");
-  assert.match(windows, /Site::Own\(_\) => b\.initialization_script\(DESKTOP_WORD\),/);
+  assert.match(windows, /Site::Own\(_\) => \{\s*let load_app = app\.clone\(\);\s*b\.initialization_script\(DESKTOP_WORD\)\./);
   assert.equal(windows.split("DESKTOP_WORD").length - 1, 2, "named where it is made and there");
   assert.match(/const DESKTOP_WORD: &str = "([\s\S]*?)";/.exec(windows)[1], /window\.top === window && location\.protocol === 'http:' && location\.hostname === '127\.0\.0\.1'/);
   const remote = /pub fn open_remote[\s\S]*?\n\}/.exec(windows)[0];

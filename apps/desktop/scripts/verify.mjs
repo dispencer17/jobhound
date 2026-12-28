@@ -383,7 +383,7 @@ while ($true) {
           [pscustomobject]@{ hwnd = [long]$p[0]; visible = ($p[1] -eq "1"); rect = $p[2]; cls = $p[3]; title = $p[4] }
         })
       }
-      "findclass" { $out = ([JhVerifyWin]::FindWindow([string]$req.cls, $null) -ne [IntPtr]::Zero) }
+      "findclass" { $out = ([JhVerifyWin]::FindWindow([string]$req.cls, [NullString]::Value) -ne [IntPtr]::Zero) }
       "post" { $out = [JhVerifyWin]::PostMessage([IntPtr][long]$req.hwnd, [uint32]$req.msg, [IntPtr][long]$req.wparam, [IntPtr][long]$req.lparam) }
       "menuitems" {
         $out = @([JhVerifyWin]::MenuItems([IntPtr][long]$req.hwnd) | ForEach-Object {

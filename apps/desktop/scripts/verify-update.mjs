@@ -36,11 +36,12 @@
 //      turns: an offer of its own version (nothing is downloaded), a tampered
 //      installer and one signed for another version (both refused, the old
 //      version keeps running), Update automatically off (no timed check; the
-//      tray menu's Check for updates still works; Later keeps the old version
-//      and puts "Restart to update to <v>" in the tray menu; the question is
-//      not asked twice), a start in the tray only (the question waits for the
-//      window), a running task (the quit question; Keep running cancels the
-//      update), an installer that fails (the old version starts again and
+//      page's and the tray menu's Check for updates still work; the update shows
+//      as a card in the page; Later keeps the old version and puts "Restart
+//      to update to <v>" in the tray menu), a start in the tray only (the card
+//      waits for the window), a page that cannot show the card (the question
+//      instead) with a running task (the quit question; Keep running cancels
+//      the update), an installer that fails (the old version starts again and
 //      says so in its log), and Restart now (the server is gone before the
 //      installer runs, the new version starts by itself and its server says
 //      the new version, the roles added before are still there, and the file
@@ -65,6 +66,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { chromium } from "playwright-core";
 
 import { UPDATE_TEST } from "./build.mjs";
 import { cleanEnv, freePort, programHeader } from "./lib/check.mjs";
@@ -140,12 +143,13 @@ const C = {
   misnamed: "an installer signed for another version than latest.json announces is refused",
   autoOff: "Update automatically off: no timed check",
   trayItems: "the tray menu has Update automatically and Check for updates",
-  manual: "Check for updates finds the update, downloads it, checks its signature and asks the question",
+  manual: "Check for updates finds the update, downloads it, checks its signature and shows the card in the app's page",
   later: "Later keeps the old version running and puts \u201cRestart to update to <version>\u201d in the tray menu",
-  once: "the question is asked once per version in a run; a second Check for updates says it is ready",
+  pageCheck: "the page's own Check for updates asks for latest.json and says in the page that this is the newest",
+  once: "after Later the page loaded again shows no card; a second Check for updates shows it again, and no question comes",
   autoOn: "Update automatically can be switched on again from the tray menu",
-  hidden: "started in the tray only: the question waits until the window is first shown",
-  busy: "a running task: Restart now asks the quit question first, and Keep running cancels the update",
+  hidden: "started in the tray only: nothing comes up until the window is opened, then the page shows the card",
+  busy: "a page that cannot show the card (a stand-in server's): the question comes instead; with a running task Restart now asks the quit question first, and Keep running cancels the update",
   fails: "an installer that fails: the old version starts again by itself and says so in its log",
   restart: "Restart now: the server is stopped and gone before the installer runs",
   newStarts: "the new version starts by itself, and its server reports the new version",
@@ -316,7 +320,7 @@ while ($true) {
     $out = $null
     switch ($req.op) {
       "windows" { $out = Get-Windows ([uint32]$req.pid) }
-      "findclass" { $out = ([JhUpdateWin]::FindWindow([string]$req.cls, $null) -ne [IntPtr]::Zero) }
+      "findclass" { $out = ([JhUpdateWin]::FindWindow([string]$req.cls, [NullString]::Value) -ne [IntPtr]::Zero) }
       "post" { $out = [JhUpdateWin]::PostMessage([IntPtr][long]$req.hwnd, [uint32]$req.msg, [IntPtr][long]$req.wparam, [IntPtr]::Zero) }
       "procs" {
         $out = @(Get-CimInstance Win32_Process | ForEach-Object {
@@ -589,6 +593,7 @@ async function newRun(name) {
     fs.mkdirSync(r[k], { recursive: true });
   }
   r.port = await freePort();
+  r.cdp = await freePort();
   r.env = cleanEnv(process.env, REPO);
   for (const k of Object.keys(r.env)) if (/^(WEBVIEW2_|TAURI_)/i.test(k) || /^(TEMP|TMP)$/i.test(k)) delete r.env[k];
   Object.assign(r.env, {
@@ -599,7 +604,9 @@ async function newRun(name) {
     JOB_HOUND_PORT: String(r.port),
     // The installer unpacks here.
     TEMP: r.tmp,
-    TMP: r.tmp
+    TMP: r.tmp,
+    // The app's page is read and pressed through the web view's debugging port (as verify.mjs does).
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${r.cdp}`
   });
   r.log = () => readText(path.join(r.logs, "desktop.log"));
   r.has = text => r.log().includes(text);
@@ -630,6 +637,30 @@ async function waitExit(child, ms) {
 async function shellPids() {
   return (await processes()).filter(p => p.path && samePath(p.path, EXE)).map(p => p.pid);
 }
+
+/** Do `fn` with the app's page of a run, over a connection made for it; null without a page. */
+async function inPage(r, fn) {
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${r.cdp}`, { timeout: 5000 });
+  try {
+    const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith(`http://127.0.0.1:${r.port}/`));
+    return page ? await fn(page) : null;
+  } finally { await browser.close().catch(() => {}); }
+}
+const cardText = page => page.evaluate(() => {
+  const card = document.getElementById("appupdate");
+  return card && !card.hidden && card.getClientRects().length ? card.innerText.replace(/\s+/g, " ").trim() : "";
+});
+/** Wait for the update card in the page; → its text or "". */
+const waitCard = async (r, ms) => (await waitFor(() => inPage(r, cardText), ms, 500))?.value || "";
+/** Press a button of the card, or the link at the foot; the press is made after the answer, since a restart ends the page. */
+const pressInPage = (r, selector) => inPage(r, page => page.evaluate(s => {
+  const el = document.querySelector(s);
+  if (!el || el.disabled || !el.getClientRects().length) return false;
+  setTimeout(() => el.click(), 50);
+  return true;
+}, selector));
+const RESTART_NOW = '#appupdate [data-update="restart"]';
+const LATER = '#appupdate [data-update="later"]';
 
 /** Quit every copy of the installed program: --quit, the quit question answered Quit if it comes, then taskkill. */
 async function quitAll(r) {
@@ -751,7 +782,7 @@ const updateLines = r => r.log().split("\n").filter(l => /update|Update/.test(l)
 
 /** Update automatically off; then the tray menu's Check for updates, Later, the tray item, a second check, and switching it on again. */
 async function autoOffRun() {
-  plan(C.autoOff, C.trayItems, C.manual, C.later, C.once, C.autoOn);
+  plan(C.autoOff, C.trayItems, C.pageCheck, C.manual, C.later, C.once, C.autoOn);
   const r = await newRun("auto-off");
   fs.writeFileSync(path.join(r.config, "desktop.json"), JSON.stringify({ updates: false }, null, 2));
   server.serve(offerOf(NEW));
@@ -762,7 +793,9 @@ async function autoOffRun() {
     await check(C.autoOff, async () => {
       up = await answersWith(r, OLD.version);
       if (!up) return failed(C.autoOff, "the old version's server did not answer");
+      await addRoles(r); // so the first-run walk-through is not in front of the card
       const said = await logLine(r, "Update automatically is off: no timed checks", 10000);
+      await inPage(r, page => page.reload());
       // The test build's first timed check would come five seconds after start.
       await sleep(15000);
       verdict(C.autoOff, !!said && server.asked(since) === 0,
@@ -778,39 +811,51 @@ async function autoOffRun() {
     });
     if (!menu?.opened) return;
 
-    let dialog = null;
+    await check(C.pageCheck, async () => {
+      server.serve(offerOf(OLD));
+      const before = Date.now();
+      const pressed = await pressInPage(r, "#appupdatelink");
+      const said = await waitFor(() => inPage(r, page => page.evaluate(() => { const t = document.getElementById("appupdatesaid").textContent; return t.includes("newest version") ? t : ""; })), 30000, 500);
+      verdict(C.pageCheck, pressed && server.asked(before) > 0 && !!said && server.downloads(before) === 0,
+        `the link ${pressed ? "pressed" : "not found"}; latest.json asked ${server.asked(before)} time(s); the page says: "${said?.value || "nothing"}"`);
+      server.serve(offerOf(NEW));
+    });
+
+    let card = "";
     await check(C.manual, async () => {
       const before = Date.now();
       const picked = await trayMenu(shell.pid, "Check for updates");
       if (!picked.picked) return failed(C.manual, `Check for updates could not be picked (items: ${picked.items.join(", ")})`);
       const ready = await logLine(r, `update ${NEW.version}: downloaded, and its signature checked against this build's key`, 60000);
-      dialog = await waitDialog(shell.pid, 15000);
-      const texts = dialog ? asList(await win.call("texts", { hwnd: dialog.value.hwnd })).join(" / ") : "";
-      const question = `Job Hound ${NEW.version} is ready. Restart to update now?`;
-      verdict(C.manual, server.asked(before) > 0 && server.downloads(before) > 0 && !!ready && texts.includes(question) && texts.includes("Restart now") && texts.includes("Later") && r.has("update check (asked for)"),
-        `latest.json asked ${server.asked(before)} time(s), the installer ${server.downloads(before)}; log: ${ready ? "downloaded and signature checked" : "no download line"}; ${r.has("notification: Job Hound " + NEW.version + " has been downloaded") ? "the ready notice was sent; " : ""}the question read: "${texts || "no question was shown"}"`);
+      card = await waitCard(r, 20000);
+      const dialog = await dialogOf(shell.pid);
+      verdict(C.manual, server.asked(before) > 0 && server.downloads(before) > 0 && !!ready && card.includes(`Job Hound ${NEW.version} is ready`) && card.includes("Restart now") && card.includes("Later") && !dialog && r.has("update check (asked for)"),
+        `latest.json asked ${server.asked(before)} time(s), the installer ${server.downloads(before)}; log: ${ready ? "downloaded and signature checked" : "no download line"}; the card reads: "${card || "no card"}"; a question as well: ${!!dialog}`);
     });
-    if (!dialog) return;
+    if (!card) return;
 
     await check(C.later, async () => {
-      const pressed = await win.call("press", { hwnd: dialog.value.hwnd, name: "Later" });
-      const answered = await logLine(r, "the update question was answered: Later", 8000);
+      const pressed = await pressInPage(r, LATER);
+      const gone = await waitFor(async () => (await inPage(r, cardText)) === "", 5000, 250);
       const menuNow = await trayMenu(shell.pid);
       const item = `Restart to update to ${NEW.version}`;
       const h = await health(r.port, { data: r.data });
-      verdict(C.later, pressed?.found && !!answered && menuNow.items.includes(item) && !shell.exited() && h?.body?.version === OLD.version,
-        `Later ${pressed?.found ? "pressed" : "not found"}; log: ${answered ? `"${answered.value.replace(/^\S+\s+/, "").trim()}"` : "no answer logged"}; tray menu: ${menuNow.items.join(", ")}; still ${h?.body?.version || "not answering"}`);
+      verdict(C.later, pressed && !!gone && menuNow.items.includes(item) && !shell.exited() && h?.body?.version === OLD.version,
+        `Later ${pressed ? "pressed" : "not found"}; the card gone: ${!!gone}; tray menu: ${menuNow.items.join(", ")}; still ${h?.body?.version || "not answering"}`);
     });
 
     await check(C.once, async () => {
-      const asked = r.count("the update question was answered");
+      const offers = r.count(`update ${NEW.version}: offered in the app's page`);
+      await inPage(r, page => page.reload());
+      await waitFor(() => r.count(`update ${NEW.version}: offered in the app's page`) > offers, 15000, 250);
+      const early = await inPage(r, cardText);
+      const link = await inPage(r, page => page.textContent("#appupdatelink"));
       const picked = await trayMenu(shell.pid, "Check for updates");
       const said = await logLine(r, `${NEW.version} is already downloaded and ready`, 30000);
-      const again = await waitDialog(shell.pid, 5000);
-      const notice = r.has(`notification: Job Hound ${NEW.version} is ready: pick`);
-      if (again) await win.call("press", { hwnd: again.value.hwnd, name: "Later" });
-      verdict(C.once, picked.picked && !!said && !again && notice && r.count("the update question was answered") === asked,
-        `second check ${picked.picked ? "picked" : "not picked"}; log: ${said ? `"${said.value.replace(/^\S+\s+/, "").trim()}"` : "nothing"}; its notice sent: ${notice}; a second question: ${!!again}`);
+      const again = await waitCard(r, 10000);
+      const dialog = await waitDialog(shell.pid, 3000);
+      verdict(C.once, early === "" && link === `Restart to update to ${NEW.version}` && picked.picked && !!said && again.includes(NEW.version) && !dialog,
+        `after a reload: ${early ? `the card "${early}"` : "no card"}, the link reads "${link}"; second check ${picked.picked ? "picked" : "not picked"}: ${again ? "the card is back" : "no card"}; a question: ${!!dialog}`);
     });
 
     await check(C.autoOn, async () => {
@@ -836,18 +881,17 @@ async function hiddenRun() {
   try {
     await check(C.hidden, async () => {
       if (!(await answersWith(r, OLD.version))) return failed(C.hidden, "the old version's server did not answer");
-      const waits = await logLine(r, "the question waits until the window is first shown", 60000);
-      if (!waits) return failed(C.hidden, `the log never said the question waits; its update lines: ${updateLines(r)}`);
+      await addRoles(r); // so the first-run walk-through is not in front of the card
+      const waits = await logLine(r, "it is offered once the window is open", 60000);
+      if (!waits) return failed(C.hidden, `the log never said the update waits for the window; its update lines: ${updateLines(r)}`);
       const early = await waitDialog(shell.pid, 5000);
       // A second copy without --hidden shows the window, as the Start menu does.
       const second = startProgram(r);
       await waitExit(second, 10000);
-      const d = await waitDialog(shell.pid, 15000);
-      const texts = d ? asList(await win.call("texts", { hwnd: d.value.hwnd })).join(" / ") : "";
-      if (d) await win.call("press", { hwnd: d.value.hwnd, name: "Later" });
-      const answered = await logLine(r, "the update question was answered: Later", 8000);
-      verdict(C.hidden, !early && texts.includes(`Job Hound ${NEW.version} is ready`) && !!answered,
-        `no question while only in the tray: ${!early}; after the window was shown: ${texts ? `"${texts}"` : "no question"}; answered Later: ${!!answered}`);
+      const card = await waitCard(r, 20000);
+      const dialog = await dialogOf(shell.pid);
+      verdict(C.hidden, !early && card.includes(`Job Hound ${NEW.version} is ready`) && !dialog,
+        `nothing while only in the tray: ${!early}; after the window was opened the card reads: "${card || "no card"}"; a question as well: ${!!dialog}`);
     });
   } finally {
     server.stop();
@@ -911,10 +955,9 @@ async function failingRun(keyDir) {
     await check(C.fails, async () => {
       if (!(await answersWith(r, OLD.version))) return failed(C.fails, "the old version's server did not answer");
       const names = await addRoles(r);
-      const d = await waitDialog(shell.pid, 60000);
-      if (!d) return failed(C.fails, `no update question; its update lines: ${updateLines(r)}`);
+      if (!(await waitCard(r, 60000))) return failed(C.fails, `no update card in the page; its update lines: ${updateLines(r)}`);
       server.stop();
-      await win.call("press", { hwnd: d.value.hwnd, name: "Restart now" });
+      await pressInPage(r, RESTART_NOW);
       const ended = await waitExit(shell, 30000);
       const again = await waitFor(async () => (await shellPids()).find(pid => pid !== shell.pid) || null, 60000, 500);
       const said = await logLine(r, `the update from ${OLD.version} to ${OTHER_VERSION} did not install`, 30000);
@@ -945,11 +988,10 @@ async function restartRun() {
     await check(C.restart, async () => {
       if (!(await answersWith(r, OLD.version))) return failed(C.restart, "the old version's server did not answer");
       names = await addRoles(r);
-      const d = await waitDialog(shell.pid, 60000);
-      if (!d) return failed(C.restart, `no update question; its update lines: ${updateLines(r)}`);
+      if (!(await waitCard(r, 60000))) return failed(C.restart, `no update card in the page; its update lines: ${updateLines(r)}`);
       const servers = (await processes()).filter(p => p.ppid === shell.pid && /^node(\.exe)?$/i.test(p.name)).map(p => p.pid);
       // From now on latest.json offers the new version as the newest, which it then is.
-      await win.call("press", { hwnd: d.value.hwnd, name: "Restart now" });
+      await pressInPage(r, RESTART_NOW);
       const name = `${PRODUCT} ${NEW.version} setup`;
       race = await win.call("race", { name, dir: r.downloadDir, pids: servers, install: INSTALL, ms: 60000 }, 70000);
       const stopped = r.log().split("\n").find(l => l.includes("for the update")) || "";

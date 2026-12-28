@@ -215,7 +215,7 @@ fn main() {
                 let_in_at: Mutex::new(None),
             });
             // Before the tray, which shows update items only when updates run.
-            updater::setup(app.handle(), update_plan, args.hidden);
+            updater::setup(app.handle(), update_plan);
             if let Err(e) = tray::build(app) {
                 app.state::<Shell>().log(&format!("the tray icon could not be made: {e}"));
             }
