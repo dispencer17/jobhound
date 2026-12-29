@@ -451,12 +451,16 @@ pub fn ask_how(version: &Version, asked: &[Version], app_page: bool, any_window:
 /// The call that hands the app's page what there is to say (web/js/
 /// appupdate.js), as JavaScript whose value is true when the page shows it.
 /// Everything in it goes through JSON, so no text can end up as code.
-pub fn page_call(ready: Option<&Version>, notes: Option<&str>, said: Option<&str>, asked: bool) -> String {
+/// `here` is this program's own version and `elsewhere` whether the page is
+/// another computer's: that page's version is then not this program's.
+pub fn page_call(ready: Option<&Version>, notes: Option<&str>, said: Option<&str>, asked: bool, here: &Version, elsewhere: bool) -> String {
     let msg = serde_json::json!({
         "ready": ready.map(|v| v.to_string()).unwrap_or_default(),
         "notes": notes.unwrap_or_default(),
         "said": said, // null: not an answer, so what the page says stays
         "asked": asked,
+        "here": here.to_string(),
+        "elsewhere": elsewhere,
     });
     format!("typeof window.__JH_UPDATES__ === 'function' && window.__JH_UPDATES__({msg}) === true")
 }
@@ -992,11 +996,11 @@ mod tests {
 
     #[test]
     fn what_the_page_is_told_is_data_never_code() {
-        let call = page_call(Some(&v("0.2.0")), None, Some("it's \"odd\"\n</script>`${1}`"), true);
+        let call = page_call(Some(&v("0.2.0")), None, Some("it's \"odd\"\n</script>`${1}`"), true, &v("0.1.0"), true);
         let json = call.split_once("__JH_UPDATES__(").unwrap().1.strip_suffix(") === true").unwrap();
         let msg: Value = serde_json::from_str(json).unwrap();
-        assert_eq!(msg, json!({ "ready": "0.2.0", "notes": "", "said": "it's \"odd\"\n</script>`${1}`", "asked": true }));
-        assert!(page_call(None, None, None, false).contains("\"ready\":\"\""));
+        assert_eq!(msg, json!({ "ready": "0.2.0", "notes": "", "said": "it's \"odd\"\n</script>`${1}`", "asked": true, "here": "0.1.0", "elsewhere": true }));
+        assert!(page_call(None, None, None, false, &v("0.1.0"), false).contains("\"ready\":\"\""));
     }
 
     #[test]

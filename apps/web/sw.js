@@ -20,7 +20,7 @@
 // SHELL must list every file the app loads, and every one must exist: one
 // missing file fails the whole install (cache.addAll is all-or-nothing).
 // apps/web-test/shell-sw.test.mjs checks both.
-const VERSION = "39";
+const VERSION = "40";
 const CACHE = `jobdash-v${VERSION}`;
 const SHELL = [
   "./", "index.html", "manifest.webmanifest",

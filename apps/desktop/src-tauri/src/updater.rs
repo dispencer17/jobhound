@@ -188,7 +188,8 @@ fn tell_page(app: &AppHandle, said: Option<&str>, asked: bool) -> bool {
     let ready = u.state.lock().ok().and_then(|s| s.ready.as_ref().map(|r| r.version.clone()));
     let notes = ready.as_ref().and_then(|v| update::notes_page(&u.endpoint, v));
     let (tx, rx) = mpsc::channel();
-    let call = update::page_call(ready.as_ref(), notes.as_deref(), said, asked);
+    let elsewhere = app.state::<Shell>().connected();
+    let call = update::page_call(ready.as_ref(), notes.as_deref(), said, asked, &app.package_info().version, elsewhere);
     w.eval_with_callback(call, move |answer| {
         let _ = tx.send(answer == "true");
     })

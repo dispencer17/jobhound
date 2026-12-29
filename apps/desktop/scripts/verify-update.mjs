@@ -149,6 +149,7 @@ const C = {
   once: "after Later the page loaded again shows no card; a second Check for updates shows it again, and no question comes",
   autoOn: "Update automatically can be switched on again from the tray menu",
   hidden: "started in the tray only: nothing comes up until the window is opened, then the page shows the card",
+  connected: "connected to a main computer: its page is told this program's version; the update for this computer comes first, and after Later the card says the main computer is behind",
   busy: "a page that cannot show the card (a stand-in server's): the question comes instead; with a running task Restart now asks the quit question first, and Keep running cancels the update",
   fails: "an installer that fails: the old version starts again by itself and says so in its log",
   restart: "Restart now: the server is stopped and gone before the installer runs",
@@ -639,10 +640,10 @@ async function shellPids() {
 }
 
 /** Do `fn` with the app's page of a run, over a connection made for it; null without a page. */
-async function inPage(r, fn) {
+async function inPage(r, fn, at = `http://127.0.0.1:${r.port}/`) {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${r.cdp}`, { timeout: 5000 });
   try {
-    const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith(`http://127.0.0.1:${r.port}/`));
+    const page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith(at));
     return page ? await fn(page) : null;
   } finally { await browser.close().catch(() => {}); }
 }
@@ -896,6 +897,54 @@ async function hiddenRun() {
   } finally {
     server.stop();
     await quitAll(r);
+  }
+}
+
+/**
+ * The window of a computer connected to another one: the page is that main
+ * computer's (here the source tree's own server, on this computer's Tailscale
+ * address, older than the test build), and still hears of this program.
+ */
+async function connectedRun() {
+  plan(C.connected);
+  const main = await newRun("main-computer");
+  const there = spawn(process.execPath, [path.join(REPO, "apps/server/src/index.mjs"), "--port", String(main.port), "--data-dir", main.data, "--exit-with-parent"], { env: main.env, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+  const r = await newRun("connected");
+  try {
+    await check(C.connected, async () => {
+      const up = await answersWith(main, "");
+      if (!up) return failed(C.connected, "the main computer's server did not answer");
+      const theirs = up.value.body.version;
+      await addRoles(main);
+      const remote = await api(main, "/api/remote", { method: "PUT", body: { enabled: true, bind: "tailscale" } });
+      const address = remote.addresses.find(a => a.kind === "tailscale")?.address;
+      if (!address || !remote.listening.includes(address)) return notChecked(C.connected, "needs a Tailscale address of this computer's, and there is none");
+      const url = `http://${address}:${main.port}`;
+      const atMain = fn => inPage(r, fn, `${url}/`);
+      fs.writeFileSync(path.join(r.config, "desktop.json"), JSON.stringify({ connect: { url } }, null, 2));
+      const { code } = await api(main, "/api/pair/start", { method: "POST" });
+      server.serve(offerOf(NEW));
+      startProgram(r);
+      const paired = await waitFor(() => atMain(async page => {
+        if (!new URL(page.url()).pathname.startsWith("/pair")) return !!(await page.$("#verline"));
+        await page.fill("#code", code);
+        await page.click("#pair");
+        return false;
+      }), 45000, 3000);
+      if (!paired) return failed(C.connected, "the window was not let in by the main computer");
+      const versions = () => atMain(page => page.evaluate(() => { const e = document.getElementById("verhere"); return e && !e.hidden ? e.textContent : ""; }));
+      const both = (await waitFor(versions, 30000, 500))?.value || "";
+      const offer = (await waitFor(async () => { const c = await atMain(cardText); return c?.includes(NEW.version) ? c : ""; }, 60000, 500))?.value || "";
+      const later = await atMain(page => page.evaluate(s => { const b = document.querySelector(s); b?.click(); return !!b; }, LATER));
+      const behind = (await waitFor(() => atMain(cardText), 5000, 250))?.value || "";
+      verdict(C.connected, both.includes(`main computer ${theirs}, this computer ${OLD.version}`) && offer.includes(`${NEW.version} is ready for this computer`) && later && behind.includes("Your main computer needs an update") && behind.includes(theirs),
+        `the foot reads "${both}"; the first card "${offer || "none"}"; after Later "${behind || "none"}"`);
+    });
+  } finally {
+    server.stop();
+    await quitAll(r);
+    there.stdin.end();
+    if (!(await Promise.race([new Promise(done => there.once("exit", () => done(true))), sleep(6000)]))) there.kill();
   }
 }
 
@@ -1196,6 +1245,7 @@ async function main() {
       await refusalRuns();
       await autoOffRun();
       await hiddenRun();
+      await connectedRun();
       await busyRun();
       await failingRun(keyDir);
       await restartRun();

@@ -202,6 +202,12 @@ is ready. Press **Restart now**, or **Later**: then **Restart to update to**
 (and the new version's number) waits at the foot of the page and in the tray
 icon's menu.
 
+**With more than one computer,** each one is updated on its own: the main
+computer, which Job Hound runs on, and any computer connected to it. A
+connected computer shows both versions at the foot of the page, and says so
+when the main computer is behind. Update that one there: open Job Hound on it
+and choose **Check for updates**.
+
 **What is sent:** to check, Job Hound downloads one small public file,
 `latest.json`, from this project's newest release on GitHub; to update, it
 downloads the installer from the same place. These are plain downloads: they

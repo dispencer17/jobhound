@@ -490,7 +490,9 @@ refused, the old version keeps running), Update automatically off (no timed
 check; Check for updates in the page and in the tray menu works, and the
 update shows as a card in the page; Later keeps the old version and the tray
 item, and the card stays away until asked for; the tick switches back on), a
-start in the tray only (the card waits for the window), a page that cannot
+start in the tray only (the card waits for the window), a window connected to
+a main computer (its page is told this program's version, and says when the
+main computer is behind; needs Tailscale), a page that cannot
 show the card (the question instead) with a running task (the quit question;
 Keep running
 cancels), an installer that fails (the old version starts again and says

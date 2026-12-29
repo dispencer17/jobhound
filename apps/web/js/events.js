@@ -1,4 +1,5 @@
 import { state, ui, getJob, updateJob, setWeight, setWeights, setJobScore, addJob, removeJob, restoreOriginals, exportBlob, applyImport, saveUI, clearDeprecated, activeJobs, findByUrl, listPresets, savePreset, deletePreset, MAX_PRESETS, archiveJob, restoreJob } from "./state.js";
+import { setMainVersion } from "./appupdate.js";
 import { renderAll, renderKPIs, renderCards, refreshFilters, renderWeights, renderPresets, renderFooter, renderDeprecated, compareHTML, shownIds, refreshForSetup, renderVersion, renderBody } from "./render.js";
 import { modal, closeModal, confirmModal, alertModal, importModal, researchPromptModal, helpModal, savePresetModal } from "./modals.js";
 import { openAgentPanel } from "./agent.js";
@@ -348,7 +349,7 @@ export function initEvents() {
   // Job Hound answered: the footer shows the version it reports.
   on("session", async () => {
     const h = await serverHealth();
-    if (h && h.version) renderVersion(String(h.version));
+    if (h && h.version) { renderVersion(String(h.version)); setMainVersion(String(h.version)); }
   });
 
   // restore toolbar button state from saved UI
