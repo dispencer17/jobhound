@@ -774,9 +774,9 @@ export function describeMetro(raw, { metro, home = null, month = "", setup } = {
 
 // ---------- the research itself: one model call, then kept ----------
 
-async function ask({ ctx, task }, { system, prompt, schema, webSearch }) {
+async function ask({ ctx, task }, { step, system, prompt, schema, webSearch }) {
   const r = await ctx.llm.structured({
-    stage: "discover", system, prompt, schema, webSearch,
+    stage: "discover", step, system, prompt, schema, webSearch,
     signal: task?.signal, override: task?.options?.model
   });
   if (task && Number.isFinite(r?.costUsd)) task.costUsd = (Number(task.costUsd) || 0) + r.costUsd;
@@ -837,7 +837,7 @@ function cultureFor(job, env, { force = false } = {}) {
     usable: kept => Object.keys(describeCulture(kept.facts).scores).length > 0
   }, async () => ({
     v: CACHE_VERSION, company,
-    facts: cleanCulture(await ask(env, {
+    facts: cleanCulture(await ask(env, { step: "company",
       system: CULTURE_SYSTEM, schema: CULTURE_SCHEMA, webSearch: true,
       prompt: buildCulturePrompt({ company, link: webUrl(job.link) })
     }))
@@ -876,7 +876,7 @@ function metroFor(metro, env, { force = false } = {}) {
     usable: kept => Object.keys(describeMetro(kept.facts, { metro, home, month: kept.month, setup: plan.setup }).fields).length > 0
   }, async () => ({
     v: CACHE_VERSION, metro: metro.name, baseline: home?.name || "", basis: plan.basis, month: utcDay(env.ctx.now).slice(0, 7),
-    facts: cleanMetro(await ask(env, {
+    facts: cleanMetro(await ask(env, { step: "place",
       system: metroSystem(brief), schema: metroSchema(brief), webSearch: true,
       prompt: buildMetroPrompt({ metro: metro.name, baseline: home?.name || "", places: brief.places })
     }), plan)
@@ -1413,7 +1413,7 @@ async function recheckPosting(job, item, field, env) {
   const given = field === "loc" && !onePlace(ats) ? "" : ats;
   let answer = {};
   if (!given) {
-    answer = await ask(env, {
+    answer = await ask(env, { step: "reading",
       system: CORRECTION_SYSTEM, schema: correctionSchema(field), webSearch: false,
       prompt: buildCorrectionPrompt({
         field, note: item.note, url: link, text: page.text,

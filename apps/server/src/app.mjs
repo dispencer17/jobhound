@@ -29,6 +29,7 @@ import { createHandler } from "./http/server.mjs";
 import { readWebBuild } from "./http/web-build.mjs";
 import { guardFetch } from "./domain/net.mjs";
 import { createProviderSetup } from "./domain/provider-setup.mjs";
+import { createUsage } from "./domain/usage.mjs";
 
 export const DEFAULT_PORT = 8787;
 
@@ -246,17 +247,23 @@ export async function createApp(opts = {}) {
     // Nothing is started by creating the runtime: providers are only looked
     // for when something asks for the catalog or makes a call.
     const runtime = opts.runtime || new (await import("@job-hound/agent-runtime")).AgentRuntime();
-    const llm = opts.llm || (await import("./pipelines/llm.mjs")).createLlm({ runtime, store });
+    const fetch = typeof opts.fetch === "function" ? opts.fetch : guardFetch(systemFetch());
+    // What the AI calls use, and how full the plans are (the Usage page).
+    const usage = createUsage({
+      db, paths, runtime, store, engine, fetch, now, log,
+      inUse: () => { const d = llm.describe?.() || {}; return [d.primary, ...Object.values(d.stages || {})].map(s => s?.provider).filter(Boolean); }
+    });
+    const llm = opts.llm || (await import("./pipelines/llm.mjs")).createLlm({ runtime, store, onSpend: spend => usage.record(spend) });
     const pipelines = opts.pipelines || (await import("./pipelines/index.mjs")).PIPELINES;
     const importLegacy = opts.importLegacy || (await import("./import/legacy.mjs")).importLegacy;
 
     ctx = {
-      paths, store, documents, events, engine, runtime, llm, log, now,
+      paths, store, documents, events, engine, runtime, llm, usage, log, now,
       // Installing, updating and signing in to the AI programs.
       providerSetup: createProviderSetup({ runtime, events, now, scriptDir: path.join(paths.tmp, "setup") }),
       // A fetch handed in (a test's stub) is used as it is. The real one only
       // reaches public web sites (domain/net.mjs guardFetch).
-      fetch: typeof opts.fetch === "function" ? opts.fetch : guardFetch(systemFetch()),
+      fetch,
       internal,
       // Also on ctx, because the routes need them: the task kinds
       // that can be started, the importer, who is asking, phone access, and
@@ -466,6 +473,7 @@ export async function createApp(opts = {}) {
       // A pipeline that ignored the cancel may have written a line while the
       // listeners closed; this is its last chance to be saved.
       await step("the task engine", () => ctx.engine.flush());
+      await step("the usage readings", () => ctx.usage.close());
       await step("the database", () => closeDb(db));
     })();
     return stopping;

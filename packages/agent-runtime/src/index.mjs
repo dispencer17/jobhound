@@ -38,6 +38,8 @@ export {
   cmdShimTarget
 } from "./binary.mjs";
 export { SETUP_ACTIONS, SETUP_REASONS } from "./setup.mjs";
+export { claudeSpend, codexSpend, acpSpend, reportSpend } from "./spend.mjs";
+export { claudeLimits, codexLimits, antigravityLimits, noLimits } from "./limits.mjs";
 export { trustSystemCertificates } from "./certificates.mjs";
 export { JsonRpcStdioClient, JsonRpcError } from "./transport/jsonrpc-stdio.mjs";
 export {

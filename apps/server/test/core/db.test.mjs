@@ -14,16 +14,34 @@ const columns = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all()
   .map(c => ({ name: c.name, type: c.type, notnull: c.notnull, pk: c.pk, dflt: c.dflt_value }));
 
 describe("openDb", () => {
-  test("an in-memory database gets schema v1", () => {
+  test("an in-memory database gets the whole schema", () => {
     const db = openDb(":memory:");
     try {
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name);
-      assert.deepEqual(tables, ["companies", "devices", "jobs", "meta", "metros", "settings", "tasks"]);
+      assert.deepEqual(tables, ["companies", "devices", "jobs", "meta", "metros", "settings", "tasks", "usage_calls", "usage_stretches", "usage_tasks"]);
       assert.equal(pragma(db, "user_version"), MIGRATIONS.length);
-      assert.equal(MIGRATIONS.length, 1);
+      assert.equal(MIGRATIONS.length, 2);
     } finally {
       closeDb(db);
     }
+  });
+
+  test("a database from before usage was recorded is upgraded with its rows", () => {
+    const dir = tempDir(), file = path.join(dir, "old.db");
+    try {
+      const old = openDb(":memory:");
+      const { constructor: Database } = old;
+      closeDb(old);
+      const v1 = new Database(file);
+      migrate(v1, MIGRATIONS.slice(0, 1));
+      v1.prepare("INSERT INTO meta (key, value) VALUES ('a', 'b')").run();
+      v1.close();
+      const db = openDb(file);
+      assert.equal(pragma(db, "user_version"), 2);
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'a'").get().value, "b");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM usage_calls").get().n, 0);
+      closeDb(db);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("the columns are exactly these", () => {

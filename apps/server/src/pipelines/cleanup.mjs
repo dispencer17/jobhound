@@ -37,7 +37,7 @@ export async function cleanupPipeline(task, ctx) {
   if (!roles.length) return { summary: "No roles to review.", suggestions: [] };
   task.setPhase("analyzing", `Reviewing ${roles.length} roles…`);
   const r = await ctx.llm.structured({
-    stage: "score", system: SYSTEM, schema: SCHEMA,
+    stage: "score", step: "list", system: SYSTEM, schema: SCHEMA,
     prompt: `Engagement tracking began ${o.trackingDays ?? "?"} days ago (older roles have no click history before that — don't read silence from before then as disinterest).\n` +
       `PROFILE: ${JSON.stringify({ target_titles: o.profile?.target_titles, locations: o.profile?.locations?.preferred, notes: o.profile?.notes })}\n` +
       `RECENT SEARCHES: ${JSON.stringify((o.searches || []).slice(0, 20))}\n\n` +

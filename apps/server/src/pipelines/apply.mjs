@@ -637,7 +637,7 @@ export function createApplyPipeline(deps = {}) {
 
       task.setPhase("applying", `Opening the posting in ${browser === "msedge" ? "Edge" : "Chrome"}…`);
       result = await ctx.llm.runAgent({
-        stage: "apply",
+        stage: "apply", step: "applying",
         override: o.model,
         system: APPLY_SYSTEM,
         prompt: buildPrompt({ o, job, docs, resumeText, reviewOn }),

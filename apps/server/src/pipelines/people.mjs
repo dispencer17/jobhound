@@ -195,7 +195,7 @@ export async function peoplePipeline(task, ctx) {
   task.setPhase("searching", "Looking for people on the public web…");
   const p = o.profile || {};
   const r = await ctx.llm.structured({
-    stage: "discover", system: SYSTEM, schema: SCHEMA, webSearch: true, override: o.model, signal: task.signal,
+    stage: "discover", step: "people", system: SYSTEM, schema: SCHEMA, webSearch: true, override: o.model, signal: task.signal,
     prompt: `ROLE: ${JSON.stringify({ company, title: job.role, location: job.loc, posting: job.link, summary: job.fit })}
 
 JOB SEEKER: ${JSON.stringify({ target_titles: p.target_titles, seniority: p.seniority, industries: p.industries, core_skills: p.core_skills, notes: p.notes })}

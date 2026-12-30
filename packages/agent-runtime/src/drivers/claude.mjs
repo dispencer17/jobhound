@@ -18,6 +18,8 @@ import { createRequire } from "node:module";
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { locateBinary, defaultCliDirs, cmdShimTarget, cleanEnv } from "../binary.mjs";
+import { claudeSpend, reportSpend } from "../spend.mjs";
+import { claudeLimits, noLimits } from "../limits.mjs";
 import {
   RuntimeError,
   normalizeModel,
@@ -812,36 +814,56 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
 
   // Run one session to its result. Returns { result, assistantError }; throws
   // RuntimeError for a timeout, a cancel or a failure.
-  async function runSession(params, link, onMessage) {
+  async function runSession(params, link, onMessage, onSpend) {
     let result = null;
     let assistantError = null;
+    // What each assistant message says was used, for a session that is cut
+    // off before its result. One message arrives in parts with one id.
+    const seen = new Map();
+    let began = false;
     try {
-      const q = startQuery(params);
-      for await (const msg of q) {
-        if (msg?.type === "assistant" && msg.error) assistantError = msg.error;
-        if (msg?.type === "result") result = msg;
-        if (onMessage) onMessage(msg);
+      return await run();
+    } finally {
+      const models = claudeSpend(result, seen);
+      // Nothing is reported for a session that never started, or was not signed in.
+      if (models.length || link.ac.signal.aborted || (began && assistantError !== "authentication_failed")) {
+        reportSpend(onSpend, { partial: result === null, models });
       }
-    } catch (err) {
+    }
+
+    async function run() {
+      try {
+        const q = startQuery(params);
+        for await (const msg of q) {
+          began = true;
+          if (msg?.type === "assistant" && msg.error) assistantError = msg.error;
+          if (msg?.type === "assistant" && msg.message?.usage) {
+            seen.set(msg.message.id || msg.uuid || String(seen.size), { model: String(msg.message.model || params.options?.model || ""), usage: msg.message.usage });
+          }
+          if (msg?.type === "result") result = msg;
+          if (onMessage) onMessage(msg);
+        }
+      } catch (err) {
+        const stop = link.stopped();
+        if (stop) throw stop;
+        if (err instanceof RuntimeError) throw err;
+        // Keep the result that already arrived (its subtype says why the turn
+        // stopped) together with the text the SDK threw.
+        const thrown = thrownText(err);
+        throw explainClaudeFailure(
+          result ? { ...result, errors: [...(Array.isArray(result.errors) ? result.errors : []), thrown] } : { errors: [thrown] },
+          assistantError,
+          { loginHint }
+        );
+      }
+      // The iterator may also simply end after an abort.
       const stop = link.stopped();
-      if (stop) throw stop;
-      if (err instanceof RuntimeError) throw err;
-      // Keep the result that already arrived (its subtype says why the turn
-      // stopped) together with the text the SDK threw.
-      const thrown = thrownText(err);
-      throw explainClaudeFailure(
-        result ? { ...result, errors: [...(Array.isArray(result.errors) ? result.errors : []), thrown] } : { errors: [thrown] },
-        assistantError,
-        { loginHint }
-      );
+      if (stop && (!result || result.is_error || result.subtype !== "success")) throw stop;
+      if (!result || result.subtype !== "success" || result.is_error) {
+        throw explainClaudeFailure(result, assistantError, { loginHint });
+      }
+      return { result, assistantError };
     }
-    // The iterator may also simply end after an abort.
-    const stop = link.stopped();
-    if (stop && (!result || result.is_error || result.subtype !== "success")) throw stop;
-    if (!result || result.subtype !== "success" || result.is_error) {
-      throw explainClaudeFailure(result, assistantError, { loginHint });
-    }
-    return { result, assistantError };
   }
 
   async function structured({
@@ -860,7 +882,8 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
     cwd,
     timeoutMs = STRUCTURED_TIMEOUT_MS,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   } = {}) {
     // The runtime always says which policy applies; a direct caller gets the
     // same one the runtime would pick.
@@ -892,7 +915,7 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
           canUseTool: createCanUseTool({ policy, allowBuiltinTools: builtins, mcpServerNames: [], servers: [], handler: permissionHandler }),
           abortController: link.ac
         }
-      }, link);
+      }, link, null, onSpend);
 
       const structuredData = result.structured_output;
       const text = structuredData != null ? JSON.stringify(structuredData) : String(result.result || "");
@@ -926,7 +949,8 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
     // No limit by default: an apply run may wait on the candidate for hours.
     timeoutMs = 0,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   } = {}) {
     checkPolicy(permissionPolicy, "runAgent()");
     const builtins = checkBuiltins(allowBuiltinTools, "runAgent()");
@@ -986,7 +1010,7 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
             emit({ type: "tool_call", id: part.id || "", name: part.name, args: part.input, status: "running" });
           }
         }
-      });
+      }, onSpend);
 
       const out = {
         text: typeof result.result === "string" && result.result ? result.result : lastText,
@@ -1003,7 +1027,33 @@ export function createClaudeAdapter({ sdk, keepApiKeys = false, extraEnv = {}, e
     }
   }
 
-  return { providerId: PROVIDER, listModels, structured, runAgent };
+  // The plan's limits, asked of a session that is never given a prompt, as
+  // listModels does. The SDK calls the method experimental, so one that is
+  // missing or fails says "can't be read" and nothing more.
+  async function readLimits({ signal, timeoutMs = LIST_MODELS_TIMEOUT_MS } = {}) {
+    if (signal?.aborted) throw cancelledError();
+    const link = linkAbort(signal, timeoutMs);
+    const { ac } = link;
+    const idle = async function* () {
+      await new Promise(r => ac.signal.addEventListener("abort", r, { once: true }));
+    };
+    try {
+      const q = startQuery({ prompt: idle(), options: { ...isolation(), tools: [], abortController: ac } });
+      const ask = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      if (typeof ask !== "function") return noLimits("This version of Claude Code can't say how much of the plan is used.");
+      return claudeLimits(await ask.call(q, { skipBehaviors: true }));
+    } catch (err) {
+      const stop = link.stopped("reading limits");
+      if (stop) throw stop;
+      if (err instanceof RuntimeError) throw err;
+      throw new RuntimeError("Claude did not say how much of the plan is used.", { kind: "provider", provider: PROVIDER, detail: String(err?.message || "") });
+    } finally {
+      link.dispose();
+      ac.abort();
+    }
+  }
+
+  return { providerId: PROVIDER, listModels, structured, runAgent, readLimits };
 }
 
 // ─── The driver ──────────────────────────────────────────────────────────────
@@ -1035,6 +1085,7 @@ async function versionCheck(driver, exe) {
 export const ClaudeDriver = {
   id: PROVIDER,
   displayName: "Anthropic Claude (Claude Subscription)",
+  shortName: "Claude",
   protocol: "claude-agent-sdk",
   description: "Uses your Claude Pro/Max subscription via the Claude Agent SDK.",
   installHint: claudeInstallHint(),

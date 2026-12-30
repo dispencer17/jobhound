@@ -1,0 +1,60 @@
+/* ---------- Usage (js/usage.js) ----------
+   Subscriptions have colours of their own here, always beside their name. */
+.modal.usage{max-width:1080px;height:88vh;--us-claude:#d97757;--us-codex:#e9eeef;--us-antigravity:#9887ef;--us-gemini-cli:#00a888;--us-other:#e24d8b;
+  --us-t1:#2f7c75;--us-t2:#5cc8bd;--us-t3:#6f7f85;--us-t4:#c9efeb}
+.usage p{margin:0} .usage .hint{color:var(--text-2)} .usage h3{margin:0}
+.ustop{display:flex;align-items:center;gap:4px} .ustop h2{margin:0 auto 0 0}
+.usnav{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);margin-top:8px}
+.ustabs{display:flex;gap:20px}
+.ustabs button{background:none;border:0;border-bottom:2px solid transparent;padding:0;min-height:44px;color:var(--text-2);cursor:pointer}
+.ustabs button:hover,.ustabs button[aria-pressed=true]{color:var(--text)} .ustabs button[aria-pressed=true]{border-color:var(--accent)}
+.usseg{display:flex} .usseg .btn{border-radius:0;margin-left:-1px} .usseg .btn.on{position:relative;z-index:1}
+.usseg .btn:first-child{border-radius:var(--r) 0 0 var(--r);margin:0} .usseg .btn:last-child{border-radius:0 var(--r) var(--r) 0}
+.usnote{min-height:20px;padding:8px 0;font-size:var(--fs-s)}
+.usbody{display:grid;gap:28px} .usbody>.hint{margin-bottom:-16px} .usbody>*{min-width:0}
+.usnone{padding:48px 0;text-align:center;color:var(--text-2)}
+.usdot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;flex:none}
+.usover{display:grid;grid-template-columns:260px minmax(0,1fr);gap:32px}
+.usbig{font-size:var(--fs-xl);font-weight:650;font-variant-numeric:tabular-nums}
+.ussubs{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:12px}
+.ussubs li{display:flex;align-items:center;font-variant-numeric:tabular-nums}
+.ussubs li>span{flex:1;min-width:0} .ussubs small{color:var(--text-2);font-size:var(--fs-s)} .ussubs li>span small{display:block} .ussubs li>small{width:52px;text-align:right} .ussubs b{font-weight:600}
+.usplot{position:relative;height:240px;touch-action:pan-y} .usplot svg{display:block;width:100%;height:100%;overflow:visible}
+.ustick{position:absolute;left:0;font-size:var(--fs-s);color:var(--text-2);pointer-events:none;padding-top:2px}
+.usx{display:flex;justify-content:space-between;font-size:var(--fs-s);color:var(--text-2);padding-top:6px}
+.uscross{position:absolute;top:0;bottom:0;width:1px;background:var(--line-strong);pointer-events:none}
+.ustip{position:absolute;top:8px;min-width:150px;max-width:100%;padding:8px 10px;background:var(--raised);border:1px solid var(--line-strong);border-radius:var(--r);font-size:var(--fs-s);pointer-events:none}
+.ustip p{color:var(--text-2)} .ustip div{display:flex;align-items:center} .ustip span{flex:1;margin-right:16px} .ustip b{font-variant-numeric:tabular-nums}
+.ustotals{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin:0;padding:16px 0;border-block:1px solid var(--line)}
+.ustotals dt{color:var(--text-2);font-size:var(--fs-s)} .ustotals dd{margin:0;font-size:var(--fs-l);font-weight:600;font-variant-numeric:tabular-nums}
+.usbar{display:flex;gap:2px;height:8px;margin:10px 0} .usbar i{min-width:4px} .usbar i:first-child{border-radius:4px 0 0 4px} .usbar i:last-child{border-radius:0 4px 4px 0} .usbar i:only-child{border-radius:4px}
+.uslegend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px;font-size:var(--fs-s);color:var(--text-2)}
+.uslegend b{color:var(--text);font-weight:600} .uslegend span{margin-left:6px}
+.ushead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.usscroll{overflow-x:auto}
+.ustable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ustable th{font-weight:400;font-size:var(--fs-s);color:var(--text-2);text-align:left;white-space:nowrap}
+.ustable th,.ustable td{padding:8px 12px 8px 0;border-bottom:1px solid var(--line)} .ustable .r{text-align:right} .ustable tr>:last-child{padding-right:0}
+.ustable .n{width:1%}
+.usmini{display:block;height:3px;margin:5px 0 0 16px;max-width:240px} .usmini i{display:block;height:100%;border-radius:2px}
+.uslims{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.uscard{border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;display:grid;gap:16px;align-content:start} .uscard .ushead{margin:0}
+.uslim>div:not(.usmeter){display:flex;justify-content:space-between} .uslim b{font-weight:600;font-variant-numeric:tabular-nums}
+.usmeter{position:relative;height:8px;margin:6px 0;background:var(--line);border-radius:4px} .usmeter i{display:block;height:100%;background:var(--accent);border-radius:4px} .usmeter.low i{background:var(--warn)}
+.usmeter u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--text)}
+.usreset{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px}
+.ustasks th button{background:none;border:0;padding:0;min-height:30px;color:inherit;cursor:pointer} .ustasks th button:hover,.ustasks th:not([aria-sort=none]) button{color:var(--text)}
+.ustasks td{vertical-align:top} .ustasks>tbody>.ustask>td>span{display:block;white-space:nowrap} .uswhen{white-space:nowrap;color:var(--text-2)}
+.ustask{position:relative} .ustask:hover,.ustask.open{background:var(--hover)} .usname small{display:block;font-size:var(--fs-s);color:var(--text-2)} .usname em{font-style:normal;color:var(--text)}
+.ustask:has(.rolebtn:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}
+.usage [aria-disabled=true]{opacity:.5;cursor:default}
+.ussteps>td{padding:4px 0 16px 16px} .ussteps .ustable{font-size:var(--fs-s)}
+@media (max-width:760px){
+  .modal.usage{height:94vh} .usover{grid-template-columns:minmax(0,1fr);gap:20px} .usplot{height:180px}
+  .ustotals{grid-template-columns:repeat(2,1fr)} .ustabs button{min-height:44px} .usnav{padding-bottom:8px} .usseg .btn{min-height:40px}
+  .ustasks,.ustasks>tbody{display:block} .ustasks>thead tr{display:flex;flex-wrap:wrap;gap:0 16px} .ustasks>thead th{padding:0;border:0} .ustasks th button{min-height:40px}
+  .ustask{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line)} .ustask td{border:0;padding:0}
+  .ustask .usname{grid-column:1/-1;order:-1} .ustask .uswhen{grid-column:1/3;font-size:var(--fs-s)} .ustask .usub{text-align:right;font-size:var(--fs-s)}
+  .ustask td.r{text-align:left} .ustask td[data-l]::before{content:attr(data-l);display:block;font-size:var(--fs-s);color:var(--text-2)}
+  .ussteps,.ussteps>td{display:block;padding-left:0} .ussteps .ustable{min-width:680px}
+}

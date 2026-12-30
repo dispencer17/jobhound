@@ -1,6 +1,8 @@
 // Google Antigravity (`agy acp`) and Gemini CLI (`gemini --acp`) provider
 // drivers. Both speak standard ACP over stdio via acp-adapter.mjs.
-import { locateBinary, defaultCliDirs } from "../binary.mjs";
+import { execFile } from "node:child_process";
+import { locateBinary, defaultCliDirs, cleanEnv, spawnSpec } from "../binary.mjs";
+import { antigravityLimits, noLimits } from "../limits.mjs";
 import { createAcpAdapter } from "./acp-adapter.mjs";
 import { RuntimeError } from "../contracts.mjs";
 
@@ -26,6 +28,7 @@ function inspectWith(driver, located, loginArgs = null) {
 export const AntigravityDriver = {
   id: "antigravity",
   displayName: "Google Antigravity (Gemini / Neon)",
+  shortName: "Antigravity",
   protocol: "acp",
   description: "Uses your Google Antigravity subscription via `agy acp` (includes Gemini 4 Neon and other Antigravity models).",
   installHint: process.platform === "win32"
@@ -69,7 +72,7 @@ export const AntigravityDriver = {
       );
     }
     const args = Array.isArray(config.args) && config.args.length ? config.args : ["acp"];
-    return createAcpAdapter({
+    const adapter = createAcpAdapter({
       providerId: this.id,
       binary: located.path,
       args,
@@ -82,8 +85,40 @@ export const AntigravityDriver = {
       // and MCP tools in one permission category, and which of them it sends
       // as kind "fetch" could not be checked without a signed-in agy.
     });
+    return { ...adapter, readLimits: opts => readUsage(this, located.path, config, opts) };
   }
 };
+
+// `agy usage --json` (1.5.22 or newer) prints how much of the plan is left. It
+// reads agy's own sign-in and sends no prompt. An older agy does not know the
+// word and might take it for a prompt, so its version is asked first.
+const USAGE_SINCE = [1, 5, 22];
+const run = (binary, args, { env, signal, timeoutMs }) => new Promise((resolve, reject) => {
+  const spec = spawnSpec(binary, args);
+  const child = execFile(spec.command, spec.args, {
+    env, signal, timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, windowsVerbatimArguments: spec.windowsVerbatimArguments
+  }, (err, stdout, stderr) => {
+    if (err && (signal?.aborted || err.killed)) reject(err);
+    else resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr) });
+  });
+  child.stdin?.end();
+});
+
+async function readUsage(driver, binary, config, { signal, timeoutMs = 20000 } = {}) {
+  const env = { ...cleanEnv(config.keepApiKeys ? [] : API_KEY_VARS, config.env || {}), AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+  try {
+    const found = /(\d+)\.(\d+)\.(\d+)/.exec((await run(binary, ["--version"], { env, signal, timeoutMs })).stdout);
+    const version = found ? found.slice(1).map(Number) : null;
+    const at = version ? version.findIndex((n, i) => n !== USAGE_SINCE[i]) : -1;
+    if (!version || (at >= 0 && version[at] < USAGE_SINCE[at])) return noLimits(`Update Antigravity to ${USAGE_SINCE.join(".")} or newer to see its limits.`);
+    const out = await run(binary, ["usage", "--json"], { env, signal, timeoutMs });
+    if (/sign in/i.test(`${out.stdout}\n${out.stderr}`) && !out.ok) return noLimits("Sign in to Antigravity to see its limits.");
+    return antigravityLimits(out.stdout);
+  } catch (err) {
+    if (signal?.aborted) throw new RuntimeError("cancelled", { kind: "cancelled", provider: driver.id });
+    throw new RuntimeError("Antigravity did not say how much of the plan is used.", { kind: "provider", provider: driver.id, detail: String(err?.message || "") });
+  }
+}
 
 // yargs (strict mode in every Gemini CLI release that has ACP) answers an
 // unknown flag with "Unknown argument: acp" and its usage text, which lists
@@ -93,6 +128,7 @@ const refusedAcpFlag = (stderr) => /unknown argument/i.test(stderr) || /--experi
 export const GeminiCliDriver = {
   id: "gemini-cli",
   displayName: "Google Gemini CLI",
+  shortName: "Gemini",
   protocol: "acp",
   description: "Uses Google Gemini CLI (`gemini --acp`) with your Google account.",
   installHint: "npm install -g @google/gemini-cli",

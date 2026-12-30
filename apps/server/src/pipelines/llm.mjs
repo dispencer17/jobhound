@@ -18,6 +18,15 @@ import { normalizeSelection } from "@job-hound/agent-runtime";
 // apply    — the browser agent
 export const STAGES = Object.freeze(["discover", "score", "tailor", "apply"]);
 
+// What a call was for, in the words the Usage page shows for it. Every call in
+// the pipelines names one of these (test/pipelines/llm.test.mjs holds that).
+export const STEPS = Object.freeze({
+  scanning: "Scanning sites", reading: "Reading postings", open: "Checking a posting is still open",
+  scoring: "Scoring", company: "Researching a company", place: "Researching a place",
+  list: "Reviewing your list", people: "Looking for people", signals: "Looking for hiring signs", posts: "Reading posts you pasted",
+  comparing: "Comparing with your background", rewording: "Rewording", checking: "Checking the edits", applying: "Filling in an application"
+});
+
 const NONE = Object.freeze({ provider: "", model: "", effort: "" });
 
 // How a stage is named to the user (the app's Providers & Models section uses
@@ -48,9 +57,11 @@ function notReadyWords(p) {
  * @param {object} deps
  * @param {object} deps.runtime  an AgentRuntime (structured / runAgent), or a fake in tests
  * @param {object} deps.store    core/store.mjs — only getSetting("models") is read
+ * @param {(spend: {step: string, provider: string, models: object[], partial: boolean}) => void} [deps.onSpend]
+ *   called as each session ends, however it ended, with what it used
  * @returns {{selectionFor, structured, runAgent, describe, usable}}
  */
-export function createLlm({ runtime, store } = {}) {
+export function createLlm({ runtime, store, onSpend } = {}) {
   // The runtime's methods are checked when a call needs them, not here: a
   // runtime that can only list providers (a test's stand-in, say) still gets a
   // working describe() for /api/health, and nothing is asked of it at boot.
@@ -63,6 +74,11 @@ export function createLlm({ runtime, store } = {}) {
     if (!STAGES.includes(stage)) {
       throw new TypeError(`llm: unknown stage ${JSON.stringify(stage ?? null)} (the stages are ${STAGES.join(", ")})`);
     }
+  }
+
+  function spendOf(step) {
+    if (step !== undefined && !Object.hasOwn(STEPS, step)) throw new TypeError(`llm: unknown step ${JSON.stringify(step)}`);
+    return typeof onSpend === "function" ? { onSpend: spend => onSpend({ ...spend, step: step || "" }) } : {};
   }
 
   // Also a mistake in the calling code (app.mjs handed over something that is
@@ -116,29 +132,31 @@ export function createLlm({ runtime, store } = {}) {
    * `webSearch` is exactly true.
    * @returns {Promise<{data:any, costUsd:number, provider:string, model:string}>}
    */
-  async function structured({ stage, system, prompt, schema, webSearch = false, signal, override, timeoutMs } = {}) {
+  async function structured({ stage, step, system, prompt, schema, webSearch = false, signal, override, timeoutMs } = {}) {
     const selection = await selectionFor(stage, override);
+    const spend = spendOf(step);
     const ask = method("structured");
     // A RuntimeError from here is passed on untouched: its message is already
     // a sentence written for the user ("Your plan's usage limit was reached…").
     const r = await ask({
       selection, system, prompt, schema, webSearch: webSearch === true, signal,
       // Left out unless given, so the runtime's own default limit applies.
-      ...(timeoutMs === undefined ? {} : { timeoutMs })
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      ...spend
     });
     return { data: r.data, costUsd: Number(r.costUsd) || 0, provider: r.provider || "", model: r.model || "" };
   }
 
   /**
    * The multi-turn, tool-using agent (the browser agent that applies).
-   * Everything except `stage` and `override` goes to the runtime as given —
+   * Everything except `stage`, `step` and `override` goes to the runtime as given —
    * mcpServers, cwd, signal, onEvent, maxTurns, and the permission options the
    * apply pipeline sets (allowBuiltinTools, permissionPolicy, …).
    * @returns the adapter's result, unchanged
    */
-  async function runAgent({ stage = "apply", override, ...rest } = {}) {
+  async function runAgent({ stage = "apply", step, override, ...rest } = {}) {
     const selection = await selectionFor(stage, override);
-    return method("runAgent")({ ...rest, selection });
+    return method("runAgent")({ ...rest, selection, ...spendOf(step) });
   }
 
   /**

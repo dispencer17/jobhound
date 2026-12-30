@@ -594,6 +594,8 @@ do the same.)
    `apps/web/js/version.js` and the header in `apps/web/index.html`). It
    changes nothing else in those files. If the web app itself changed, bump
    its build as well (`apps/web/js/version.js` says how).
+   Add what changed to the top of `apps/web/js/releases.js` ("What's new" in
+   the app); the web tests fail until the new version is there.
 2. **Test and commit**: `npm test` at the root, then commit.
 3. **Try it** (optional): `node scripts/release.mjs --trial --update-key
    <throwaway public key>` makes the whole release from the working tree as

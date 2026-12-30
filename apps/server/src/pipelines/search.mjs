@@ -570,7 +570,7 @@ async function recheckTracked(run, { postings, health, allBoards }) {
     let verdict = "unclear";
     try {
       const r = await run.ask({
-        stage: "discover", system: LIVENESS_SYSTEM, schema: LIVENESS_SCHEMA,
+        stage: "discover", step: "open", system: LIVENESS_SYSTEM, schema: LIVENESS_SCHEMA,
         prompt: buildLivenessPrompt({ job: j, excerpt: w.live.excerpt, reason: w.live.reason })
       });
       verdict = r?.data?.verdict;
@@ -670,12 +670,12 @@ function noteFailure(run, what, why, err, then = "It will be tried again on the 
 async function readPosting(run, p) {
   try {
     const facts = await run.ask({
-      stage: "discover", system: EXTRACT_SYSTEM, schema: EXTRACT_SCHEMA, prompt: buildFactsPrompt({ posting: p })
+      stage: "discover", step: "reading", system: EXTRACT_SYSTEM, schema: EXTRACT_SCHEMA, prompt: buildFactsPrompt({ posting: p })
     });
     const ex = facts?.data;
     if (!isObject(ex)) throw new Error("the posting's details came back unreadable");
     const fit = await run.ask({
-      stage: "score", system: SCORE_SYSTEM, schema: FIT_SCHEMA,
+      stage: "score", step: "scoring", system: SCORE_SYSTEM, schema: FIT_SCHEMA,
       prompt: buildScorePrompt({ profile: run.profile, feedback: run.feedback, extract: ex, posting: p })
     });
     const s = fit?.data;

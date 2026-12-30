@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
+import { runInTask } from "./scope.mjs";
 
 // How many tasks of each kind may run at once. apply is 1 because there is
 // one browser; search is 1 because two runs would add the same roles twice.
@@ -578,7 +579,7 @@ export function createEngine({ store, documents, paths, now = () => new Date(), 
       running.set(kind, running.get(kind) + 1);
       task.begin();
       Promise.resolve()
-        .then(() => pipeline(task, context))
+        .then(() => runInTask(task, () => pipeline(task, context)))
         // A pipeline that returns its result after a cancel ends "done" with
         // that result, on purpose: cancel only asks, and if the work (an
         // application, say) went through anyway the app has to be told.

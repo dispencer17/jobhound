@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/panels.css">
+<link rel="stylesheet" href="css/usage.css">
 </head>
 <body>
 <header class="top">
@@ -27,6 +28,7 @@
       <button class="menuitem phone" data-for="peoplebtn">People</button>
       <button class="menuitem phone" data-for="profilebtn">Profile</button>
       <button class="menuitem phone" data-for="agentbtn">Agent</button>
+      <button class="menuitem" id="usagebtn">Usage</button>
       <button class="menuitem" id="cleanupbtn">Clean up list</button>
       <button class="menuitem" id="expandToggle">Expand all</button>
       <button class="menuitem" id="promptbtn">Research prompt</button>
@@ -93,10 +95,11 @@
 </div>
 
 <footer class="foot">
-  <span id="verline">Job Hound 0.4.0</span>
+  <span id="verline">Job Hound 0.5.0</span>
   <span id="verhere" hidden></span>
-  <span id="verfoot">build 40, 2026-12-28</span>
+  <span id="verfoot">build 42, 2026-12-30</span>
   <span>Last edited <span id="lastedited">—</span></span>
+  <button class="linkbtn" type="button" id="whatsnewbtn">What's new</button>
   <button class="linkbtn" type="button" id="appupdatelink" hidden>Check for updates</button>
   <span id="appupdatesaid" role="status"></span>
 </footer>

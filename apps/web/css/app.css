@@ -279,6 +279,12 @@ body:has(.overlay.open) .appupdate{visibility:hidden}
 @media (max-width:900px){.appupdate{bottom:auto;top:16px}} /* clear of the messages at the bottom */
 .foot{margin-top:28px;font-size:var(--fs-s);display:flex;flex-wrap:wrap;gap:4px 16px}
 
+/* update history (releases.js) */
+.relhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rel{padding:16px 0;border-top:1px solid var(--line)}.rel:last-child{padding-bottom:0}
+.rel p,.rel h3{margin:0}.rel .hint{font-size:var(--fs-s)}.rel .hint b{color:var(--accent);margin-left:8px}
+.rel ul{margin:8px 0 0;padding-left:20px}.rel li+li{margin-top:4px}
+
 /* map (map.js): your roles are dots in the accent, brighter for a better match.
    Amber marks what is new to you; a career's pay has a hue of its own, so the
    two sets of figures on one map are never mistaken for each other. */

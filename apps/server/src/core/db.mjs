@@ -63,6 +63,46 @@ export const MIGRATIONS = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  `,
+  // v2 — what the AI calls used (core/usage-store.mjs). A row per call and
+  // model; the first of a call's rows has first = 1. input is NULL when the
+  // provider reported no counts, cost_usd when it reported no cost.
+  `
+  CREATE TABLE usage_tasks (
+    task_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    company TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL,
+    state TEXT NOT NULL
+  );
+  CREATE TABLE usage_calls (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    first INTEGER NOT NULL DEFAULT 1,
+    step TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    input INTEGER,
+    cached_input INTEGER,
+    cache_write INTEGER,
+    output INTEGER,
+    cost_usd REAL,
+    partial INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX usage_calls_at ON usage_calls (at);
+  CREATE INDEX usage_calls_task ON usage_calls (task_id);
+  CREATE TABLE usage_stretches (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    rise REAL NOT NULL,
+    cost_usd REAL NOT NULL
+  );
   `
 ];
 

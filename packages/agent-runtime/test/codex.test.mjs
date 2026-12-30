@@ -788,3 +788,20 @@ describe("what the Codex driver must get right", () => {
     }
   });
 });
+
+describe("Codex limits", () => {
+  it("reads how full the plan is and the banked resets, without starting a thread", async () => {
+    const { adapter, record } = fake("ok");
+    const l = await adapter.readLimits();
+    assert.equal(l.supported, true);
+    assert.deepEqual(l.windows.map(w => [w.kind, w.usedPercent, w.scope]), [["session", 12, "all"], ["weekly", 40, "all"]]);
+    assert.equal(l.resetCredits.count, 2);
+    assert.equal(threadStart(record()), undefined);
+  });
+  it("spends a reset under the caller's request id, and never without one", async () => {
+    const { adapter, record } = fake("ok");
+    await assert.rejects(adapter.useResetCredit({}), err => err.kind === "config");
+    assert.equal(await adapter.useResetCredit({ requestId: "req-1" }), "reset");
+    assert.deepEqual(record().requests.find(r => /consume/.test(r.method)).params, { idempotencyKey: "req-1" });
+  });
+});

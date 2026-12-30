@@ -99,7 +99,7 @@ test("every element the shell's own modules look up at start-up is in index.html
   for (const id of ["verline", "verfoot", "updatemsg", "updatetoast", "updatebtn"]) assert.ok(ids.includes(id), `app.js no longer looks up #${id}`);
   // initEvents() wires these on load, unguarded.
   const boot = ["search", "cards", "mapWrap", "mapToggle", "fStatus", "sort", "wbtn", "wpanel", "addbtn", "agentbtn",
-    "cleanupbtn", "signalsbtn", "peoplebtn", "nopeoplebtn", "profilebtn", "promptbtn", "helpbtn", "moremenu", "reviewwrap", "sortDir", "expandToggle",
+    "cleanupbtn", "usagebtn", "whatsnewbtn", "signalsbtn", "peoplebtn", "nopeoplebtn", "profilebtn", "promptbtn", "helpbtn", "moremenu", "reviewwrap", "sortDir", "expandToggle",
     "importbtn", "exportbtn", "resetbtn", "wgrid", "comparebtn", "deprecatedwrap", "overlay",
     "syncchip", "modalbox", "emptystate", "lastedited"];
   const missing = [...ids, ...boot].filter(id => !pageIds.includes(id));

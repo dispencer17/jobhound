@@ -60,6 +60,9 @@ Stuck? See [If something goes wrong](#if-something-goes-wrong).
 - **Puts it on a map.** See where your roles are, or type any job title to see
   where in the U.S. that career is and what it pays there.
 
+- **Shows what it uses.** See the cost and tokens of its AI work, how full
+  your plans are, and roughly how much of a limit each task took.
+
 Location research and the map cover the U.S. for now.
 
 ### A closer look
@@ -196,7 +199,8 @@ only be changed there.
 Job Hound checks for a new version two minutes after it starts and then every
 four hours, while **Update automatically** is ticked in the tray icon's menu (it is
 ticked unless you untick it). **Check for updates**, in the same menu and at the
-foot of the app's page, checks at once. A new version is downloaded in the background, its signature is
+foot of the app's page, checks at once. **What's new**, beside it, lists what
+changed in each version. A new version is downloaded in the background, its signature is
 checked against this project's update key, and a card in the app then says it
 is ready. Press **Restart now**, or **Later**: then **Restart to update to**
 (and the new version's number) waits at the foot of the page and in the tray
@@ -254,7 +258,10 @@ employers you pick (Greenhouse, Lever, Ashby, SmartRecruiters, Workday,
 JazzHR), the page of each role you track (to see if it is still open), the
 pages and boards its web search finds, and any link you paste. To them it
 calls itself `JobHound/<version>` and sends nothing about you. It also
-checks GitHub for updates. There is no Job Hound
+checks GitHub for updates, and downloads a public list of AI prices from
+GitHub, at most once a day, to work out costs on the Usage page. To show how
+full your plans are, it asks the AI programs you use, which ask their own
+companies. There is no Job Hound
 account to sign in to, and Job Hound sends nothing else to the people who
 make it.
 

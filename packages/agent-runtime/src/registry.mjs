@@ -46,14 +46,16 @@ import { RuntimeError } from "./contracts.mjs";
  *       opts: model, effort ("" = the CLI's default), system, prompt, schema,
  *       webSearch, permissionPolicy ("deny-all" | "allow-web"), permissionHandler
  *       (always null), allowBuiltinTools ([]), mcpServers ([]), mcpServerNames
- *       ([]), cwd, timeoutMs, signal, onEvent.
+ *       ([]), cwd, timeoutMs, signal, onEvent, onSpend.
  *       Return the model's answer as `text`, and as `data` when the provider
  *       has native structured output. The runtime validates it either way.
  *   runAgent(opts) → { text?: string, ... }
  *       opts: model, effort, system, prompt, mcpServers (normalized, see
  *       normalizeMcpServers), mcpServerNames, allowBuiltinTools,
  *       permissionPolicy (one of PERMISSION_POLICIES), permissionHandler
- *       (function or null), cwd, maxTurns, timeoutMs, signal, onEvent.
+ *       (function or null), cwd, maxTurns, timeoutMs, signal, onEvent, onSpend.
+ *   readLimits({ signal, timeoutMs }) → how full the plan is (limits.mjs). Optional. No tokens spent.
+ *   useResetCredit({ requestId, signal }) → an outcome (runtime.mjs). Optional.
  *
  * Rules for both calls:
  *   - Every tool / permission request is answered through decidePermission()
@@ -63,6 +65,7 @@ import { RuntimeError } from "./contracts.mjs";
  *     RuntimeError kind "timeout" / "cancelled" and stop the CLI); the runtime
  *     enforces both again from outside, 500 ms later, as a backstop.
  *   - Throw RuntimeError with a `kind`; never return a failed turn as a result.
+ *   - Call onSpend once when a session that reached a model ends, however it ends (spend.mjs).
  */
 
 /** The drivers a ProviderRegistry gets when none are given, in preference order. */

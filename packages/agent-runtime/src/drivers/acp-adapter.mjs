@@ -34,6 +34,7 @@ import {
 } from "../contracts.mjs";
 import { cleanEnv, resolveBinary } from "../binary.mjs";
 import { structuredPromptEnvelope } from "../json.mjs";
+import { acpSpend, reportSpend } from "../spend.mjs";
 
 // ACP protocol versions are integers; 1 is the current stable one (and what
 // agy 1.5.26 and Gemini CLI 0.73.0 answer with).
@@ -604,7 +605,8 @@ export function createAcpAdapter(cfg) {
     timeoutMs = 600000,
     maxTurns = 0,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   }) {
     if (!PERMISSION_POLICIES.includes(permissionPolicy)) {
       throw new RuntimeError(
@@ -633,10 +635,12 @@ export function createAcpAdapter(cfg) {
 
     let opened = null;
     let sessionId = "";
-    let prompting = false;
+    let prompting = false, signedOut = false;
     let guardMode = false;
     let liveConfigOptions = null;
     let usage = null;
+    let answer = null;               // what session/prompt answered
+    let modelUsed = model;
     let stopError = null;
     // Set once session/prompt has been answered. The caller is about to get
     // its result, so nothing more may be approved: agy can still send
@@ -953,6 +957,8 @@ export function createAcpAdapter(cfg) {
       if (first.error) throw first.error;
 
       const resp = first.value;
+      answer = resp;
+      modelUsed = usedModel || model;
       const text = segments.map(s => s.text.trim()).filter(Boolean).join("\n");
       const stopReason = own(resp, "stopReason");
       // A missing stopReason (the schema requires one) is read as a normal end.
@@ -979,11 +985,14 @@ export function createAcpAdapter(cfg) {
       const rerr = classifyAcpError(err, {
         providerId, loginHint, stderr: opened?.client.stderrTail(10) || "", exited: !!opened?.state.exited
       });
+      signedOut = rerr.kind === "auth";
       emit({ type: "error", error: rerr });
       throw rerr;
     } finally {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
+      const models = acpSpend(own(answer, "usage"), modelUsed);
+      if (answer || (prompting && !signedOut)) reportSpend(onSpend, { partial: !answer, models });
       // Never leave the agent waiting on an answer, and approve nothing more
       // while the session is closed.
       turnOver = true;
@@ -1001,7 +1010,7 @@ export function createAcpAdapter(cfg) {
    * fresh empty folder, whatever `cwd` says: the agent reads its workspace
    * without asking, and an approved web fetch could carry what it read away.
    */
-  async function structured({ model, effort, system, prompt, schema, webSearch = false, timeoutMs, signal, onEvent }) {
+  async function structured({ model, effort, system, prompt, schema, webSearch = false, timeoutMs, signal, onEvent, onSpend }) {
     const combinedPrompt = structuredPromptEnvelope({ system, prompt, schema });
     return runTurn({
       model,
@@ -1014,7 +1023,8 @@ export function createAcpAdapter(cfg) {
       cwd: "",
       timeoutMs,
       signal,
-      onEvent
+      onEvent,
+      onSpend
     });
   }
 
@@ -1037,7 +1047,8 @@ export function createAcpAdapter(cfg) {
     maxTurns = 0,
     timeoutMs,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   }) {
     const fullPrompt = system ? `SYSTEM INSTRUCTIONS:\n${system}\n\n${prompt}` : prompt;
     return runTurn({
@@ -1052,7 +1063,8 @@ export function createAcpAdapter(cfg) {
       maxTurns: Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : 0,
       timeoutMs,
       signal,
-      onEvent
+      onEvent,
+      onSpend
     });
   }
 

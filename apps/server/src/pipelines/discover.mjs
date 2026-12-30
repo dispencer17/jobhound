@@ -198,7 +198,7 @@ Return up to ${maxPostings} postings and up to 10 boards. Use at most ${maxSearc
   stopIfCancelled(task);
   try {
     const r = await ctx.llm.structured({
-      stage: "discover", system: SYSTEM, prompt, schema: DISCOVER_SCHEMA,
+      stage: "discover", step: "scanning", system: SYSTEM, prompt, schema: DISCOVER_SCHEMA,
       webSearch: true, signal: task.signal, override: task.options?.model
     });
     stopIfCancelled(task);
@@ -344,7 +344,7 @@ export async function checkBlocked({ ctx, task, job }) {
   stopIfCancelled(task);
   try {
     const r = await ctx.llm.structured({
-      stage: "discover", system: LIVE_SYSTEM, schema: BLOCKED_SCHEMA,
+      stage: "discover", step: "open", system: LIVE_SYSTEM, schema: BLOCKED_SCHEMA,
       webSearch: true, signal: task.signal, override: task.options?.model,
       prompt: `Company: ${job.company}
 Role: ${job.role}

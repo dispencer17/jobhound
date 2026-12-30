@@ -34,6 +34,8 @@ import {
   PERMISSION_POLICIES
 } from "../contracts.mjs";
 import { structuredPromptEnvelope } from "../json.mjs";
+import { codexSpend, reportSpend } from "../spend.mjs";
+import { codexLimits, codexResetOutcome } from "../limits.mjs";
 
 const PROVIDER = "codex";
 // A pay-as-you-go key would bill the API instead of the ChatGPT subscription.
@@ -390,7 +392,8 @@ export function createCodexAdapter({
     timeoutMs = 600000,
     maxTurns = 0,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   }) {
     if (signal?.aborted) throw new RuntimeError("cancelled", { kind: "cancelled", provider: PROVIDER });
 
@@ -430,6 +433,8 @@ export function createCodexAdapter({
     let toolCalls = 0;               // tool items our turn has started, for maxTurns
     let interrupting = null;
     let tokenUsage = null;
+    let modelUsed = model;
+    let finished = false, signedOut = false;
     let lastTurnError = null;
     const messages = [];             // agentMessage items of our turn, in order
     const deltas = new Map();        // itemId → streamed text, fallback only
@@ -704,6 +709,7 @@ export function createCodexAdapter({
       }, { timeoutMs: threadStartTimeoutMs, signal: stop.signal });
 
       threadId = started?.thread?.id || "";
+      modelUsed = started?.model || model;
       if (!threadId) throw new Error("Codex app-server returned no thread id");
 
       const turnStart = await client.request("turn/start", {
@@ -720,6 +726,7 @@ export function createCodexAdapter({
       settleIfDone();
 
       const completed = await turn.promise;
+      finished = true;
       const fromItems = Array.isArray(completed?.items)
         ? completed.items.filter(i => i?.type === "agentMessage").map(i => ({ text: i.text, phase: i.phase ?? null }))
         : [];
@@ -753,9 +760,12 @@ export function createCodexAdapter({
       } else {
         rerr = toRuntimeError(err, { stderr, loginHint, model });
       }
+      signedOut = rerr.kind === "auth";
       emit({ type: "error", error: rerr });
       throw rerr;
     } finally {
+      const models = codexSpend(tokenUsage, modelUsed);
+      if (models.length || (turnId && !signedOut)) reportSpend(onSpend, { partial: !finished, models });
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener("abort", onAbort);
       // The call is over: an approval still waiting on the handler is refused.
@@ -784,7 +794,7 @@ export function createCodexAdapter({
    */
   async function structured({
     model, effort, system, prompt, schema, webSearch = false,
-    permissionPolicy, timeoutMs, signal, onEvent
+    permissionPolicy, timeoutMs, signal, onEvent, onSpend
   }) {
     const policy = permissionPolicy ?? (webSearch ? "allow-web" : "deny-all");
     if (policy !== "deny-all" && policy !== "allow-web") {
@@ -812,7 +822,8 @@ export function createCodexAdapter({
       cwd: "",
       timeoutMs,
       signal,
-      onEvent
+      onEvent,
+      onSpend
     });
   }
 
@@ -835,7 +846,8 @@ export function createCodexAdapter({
     maxTurns = 0,
     timeoutMs = 0,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   }) {
     if (!PERMISSION_POLICIES.includes(permissionPolicy)) {
       throw new RuntimeError(
@@ -863,11 +875,46 @@ export function createCodexAdapter({
       timeoutMs,
       maxTurns: Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : 0,
       signal,
-      onEvent
+      onEvent,
+      onSpend
     });
   }
 
-  return { providerId: PROVIDER, listModels, structured, runAgent };
+  // One request to a server started for it. No thread, so no tokens.
+  async function ask(method, params, { signal, timeoutMs } = {}) {
+    if (signal?.aborted) throw new RuntimeError("cancelled", { kind: "cancelled", provider: PROVIDER });
+    let client;
+    let cwd = "";
+    try {
+      cwd = await mkdtemp(join(tmpdir(), "jh-codex-"));
+      client = await openClient({ cwd, signal });
+      return await client.request(method, params, { timeoutMs: timeoutMs > 0 ? timeoutMs : requestTimeoutMs, signal });
+    } catch (err) {
+      if (isUnknownMethod(err, method)) {
+        throw new RuntimeError("This version of Codex can't do that. Update Codex, then try again.", { kind: "config", provider: PROVIDER, detail: err.message });
+      }
+      throw toRuntimeError(err, { stderr: client?.stderrTail(8) || "", loginHint });
+    } finally {
+      if (client) await client.close();
+      if (cwd) await rm(cwd, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
+  }
+
+  /** The plan's limits, and how many reset credits are banked. */
+  const readLimits = async opts => codexLimits(await ask("account/rateLimits/read", undefined, opts));
+
+  /**
+   * Spend one banked reset credit. `requestId` makes it safe to try again: the
+   * same id never spends a second one.
+   */
+  async function useResetCredit({ requestId, signal } = {}) {
+    if (typeof requestId !== "string" || !requestId) throw new RuntimeError("useResetCredit(): needs a requestId.", { kind: "config", provider: PROVIDER });
+    const outcome = codexResetOutcome(await ask("account/rateLimitResetCredit/consume", { idempotencyKey: requestId }, { signal }));
+    if (!outcome) throw new RuntimeError("Codex did not say whether the reset was used.", { kind: "provider", provider: PROVIDER });
+    return outcome;
+  }
+
+  return { providerId: PROVIDER, listModels, structured, runAgent, readLimits, useResetCredit };
 }
 
 /**
@@ -885,6 +932,7 @@ function desktopAppDirs(env, platform) {
 export const CodexDriver = {
   id: PROVIDER,
   displayName: "OpenAI Codex (ChatGPT Subscription)",
+  shortName: "Codex",
   protocol: "codex-app-server",
   description: "Uses your ChatGPT Plus/Pro/Team subscription via `codex app-server`.",
   installHint: process.platform === "win32"

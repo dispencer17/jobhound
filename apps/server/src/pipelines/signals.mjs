@@ -168,7 +168,7 @@ async function lookAround(task, ctx) {
 
   task.setPhase("searching", "Looking for companies that are growing…");
   const r = await ctx.llm.structured({
-    stage: "discover", system: SYSTEM, schema: SCHEMA, webSearch: true, override: o.model, signal: task.signal,
+    stage: "discover", step: "signals", system: SYSTEM, schema: SCHEMA, webSearch: true, override: o.model, signal: task.signal,
     prompt: `TODAY: ${isoNow(ctx.now).slice(0, 10)}
 
 JOB SEEKER: ${JSON.stringify({ target_titles: p.target_titles, seniority: p.seniority, industries: p.industries, core_skills: p.core_skills, locations: p.locations, avoid: p.avoid, notes: p.notes })}
@@ -211,7 +211,7 @@ async function readPasted(task, ctx) {
   }
   const p = o.profile || {};
   const r = await ctx.llm.structured({
-    stage: "discover", system: PASTE_SYSTEM, schema: PASTE_SCHEMA, override: o.model, signal: task.signal,
+    stage: "discover", step: "posts", system: PASTE_SYSTEM, schema: PASTE_SCHEMA, override: o.model, signal: task.signal,
     prompt: `JOB SEEKER: ${JSON.stringify({ target_titles: p.target_titles, industries: p.industries, core_skills: p.core_skills })}\n\nPASTED TEXT:\n"""\n${text}\n"""`
   });
   task.costUsd += r.costUsd;

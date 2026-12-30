@@ -26,6 +26,7 @@ import { routes as dataRoutes } from "./routes/data.mjs";
 import { routes as documentRoutes } from "./routes/documents.mjs";
 import { routes as taskRoutes } from "./routes/tasks.mjs";
 import { routes as providerRoutes } from "./routes/providers.mjs";
+import { routes as usageRoutes } from "./routes/usage.mjs";
 import { routes as importRoutes } from "./routes/import.mjs";
 import { routes as postingRoutes } from "./routes/postings.mjs";
 import { createOpenRoute, lockedPage, PAGE_POLICY } from "./routes/open.mjs";
@@ -224,7 +225,7 @@ export function createHandler(ctx, { auth, remoteRoutes, webRoot, closing } = {}
 
   const openRoute = createOpenRoute(ctx);
   const api = [
-    healthRoutes(ctx), dataRoutes(ctx), documentRoutes(ctx), taskRoutes(ctx), providerRoutes(ctx), importRoutes(ctx), postingRoutes(ctx),
+    healthRoutes(ctx), dataRoutes(ctx), documentRoutes(ctx), taskRoutes(ctx), providerRoutes(ctx), usageRoutes(ctx), importRoutes(ctx), postingRoutes(ctx),
     ...[remoteRoutes].flat().filter(fn => typeof fn === "function")
   ];
 

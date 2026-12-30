@@ -20,17 +20,17 @@
 // SHELL must list every file the app loads, and every one must exist: one
 // missing file fails the whole install (cache.addAll is all-or-nothing).
 // apps/web-test/shell-sw.test.mjs checks both.
-const VERSION = "40";
+const VERSION = "42";
 const CACHE = `jobdash-v${VERSION}`;
 const SHELL = [
   "./", "index.html", "manifest.webmanifest",
-  "css/app.css", "css/panels.css",
+  "css/app.css", "css/panels.css", "css/usage.css",
   "js/app.js", "js/version.js", "js/seed.js", "js/glossary.js", "js/state.js", "js/scoring.js",
   "js/render.js", "js/modals.js", "js/events.js", "js/util.js", "js/onboarding.js", "js/review.js",
   "js/profile.js", "js/kv.js", "js/sync.js", "js/local-client.js", "js/api.js",
   "js/agent.js", "js/providers.js", "js/phone.js", "js/addrole.js", "js/bridge.js",
-  "js/apply.js", "js/applyui.js", "js/engage.js", "js/cleanup.js", "js/setup-store.js", "js/setup.js", "js/update.js", "js/appupdate.js",
-  "js/people.js", "js/peopleui.js", "js/wayin.js", "js/signals.js",
+  "js/apply.js", "js/applyui.js", "js/engage.js", "js/cleanup.js", "js/setup-store.js", "js/setup.js", "js/update.js", "js/appupdate.js", "js/releases.js",
+  "js/people.js", "js/peopleui.js", "js/wayin.js", "js/signals.js", "js/usage.js", "js/usageview.js",
   "js/map.js", "js/places.js", "js/us-map.js", "js/us-detail.js", "js/us-places.js",
   "js/careers.js", "js/careermap.js", "js/us-careers.js", "js/us-career-pay.js", "js/us-career-regions.js", "js/us-career-titles.js", "js/us-prices.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-512-maskable.png"

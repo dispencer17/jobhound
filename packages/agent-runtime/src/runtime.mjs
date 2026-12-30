@@ -7,6 +7,7 @@
 // Neither method hardcodes any provider or model name.
 import { ProviderRegistry } from "./registry.mjs";
 import { RuntimeError, normalizeSelection, normalizeMcpServers, PERMISSION_POLICIES } from "./contracts.mjs";
+import { noLimits } from "./limits.mjs";
 import { SETUP_ACTIONS, runCommand, runInstaller } from "./setup.mjs";
 import { extractJSONForSchema, validateJsonSchema, assertSchemaSupported, buildRepairPrompt } from "./json.mjs";
 
@@ -23,6 +24,12 @@ const BACKSTOP_GRACE_MS = 500;
 // How long startSetup() waits for its look at the provider: longer than an
 // inspect() may take to ask a program that was just installed for its version.
 const SETUP_LOOK_TIMEOUT_MS = 20000;
+
+// Reading a plan's limits starts the provider's program and asks one thing.
+const LIMITS_TIMEOUT_MS = 30000;
+
+// The host's onSpend, with the provider filled in (see spend.mjs).
+const spendOf = (onSpend, provider) => (typeof onSpend === "function" ? report => onSpend({ provider, ...report }) : undefined);
 
 const configError = (message, cause) => new RuntimeError(message, { kind: "config", ...(cause ? { cause } : {}) });
 
@@ -401,7 +408,8 @@ export class AgentRuntime {
    *   cwd?: string,
    *   timeoutMs?: number,
    *   signal?: AbortSignal,
-   *   onEvent?: (ev: object) => void
+   *   onEvent?: (ev: object) => void,
+   *   onSpend?: (report: object) => void   // tokens used, once per attempt, failed ones too: spend.mjs
    * }} opts timeoutMs: limit for EACH attempt (default 10 minutes; 0 = none).
    * @returns {Promise<{ data: any, rawText: string, provider: string, model: string,
    *   effort: string, costUsd: number, usage: object | null, attempts: number }>}
@@ -418,7 +426,8 @@ export class AgentRuntime {
     cwd,
     timeoutMs = DEFAULT_STRUCTURED_TIMEOUT_MS,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   } = {}) {
     if (typeof prompt !== "string" || !prompt.trim()) {
       throw configError("structured(): prompt must be a non-empty string.");
@@ -461,7 +470,8 @@ export class AgentRuntime {
         cwd,
         timeoutMs,
         signal: driverSignal,
-        onEvent
+        onEvent,
+        onSpend: spendOf(onSpend, resolved.provider)
       }), { timeoutMs, signal, provider: resolved.provider, what: "The structured request" });
 
       totalCostUsd += Number(res?.costUsd) || 0;
@@ -536,7 +546,8 @@ export class AgentRuntime {
    *   maxTurns?: number,
    *   timeoutMs?: number,
    *   signal?: AbortSignal,
-   *   onEvent?: (ev: object) => void
+   *   onEvent?: (ev: object) => void,
+   *   onSpend?: (report: object) => void   // tokens used, however the run ended: spend.mjs
    * }} opts timeoutMs: default 0 = no limit, because an agent run may wait on a
    *   person for hours; pass a number to bound it.
    */
@@ -552,7 +563,8 @@ export class AgentRuntime {
     maxTurns = 200,
     timeoutMs = 0,
     signal,
-    onEvent
+    onEvent,
+    onSpend
   } = {}) {
     if (typeof prompt !== "string" || !prompt.trim()) {
       throw configError("runAgent(): prompt must be a non-empty string.");
@@ -602,8 +614,48 @@ export class AgentRuntime {
       maxTurns,
       timeoutMs,
       signal: driverSignal,
-      onEvent
+      onEvent,
+      onSpend: spendOf(onSpend, resolved.provider)
     }), { timeoutMs, signal, provider: resolved.provider, what: "The agent run" });
+  }
+
+  /** The providers' ids and short names ("Claude"), in driver order. Nothing is started. */
+  providerNames() {
+    return this.registry.listDriverIds().map(id => {
+      const d = this.registry.getDriver(id);
+      return { id, name: d?.shortName || d?.displayName || id };
+    });
+  }
+
+  /**
+   * How full the user's plan with a provider is (see limits.mjs). Spends no
+   * tokens and never rejects: what went wrong is a sentence in `error`.
+   * `supported: false` with no error: this provider has no such answer.
+   * @param {string} id
+   * @param {{ signal?: AbortSignal, timeoutMs?: number }} [opts]
+   */
+  async limits(id, { signal, timeoutMs = LIMITS_TIMEOUT_MS } = {}) {
+    try {
+      if (!this.registry.getDriver(id) || this.registry.getConfig(id).enabled === false) return noLimits();
+      const adapter = await this.registry.getAdapter(id);
+      if (typeof adapter.readLimits !== "function") return noLimits();
+      return await this._guard(s => adapter.readLimits({ signal: s, timeoutMs }), { timeoutMs, signal, provider: id, what: "Reading the plan's limits" });
+    } catch (err) {
+      return noLimits(String(err?.message || "") || "The plan's limits could not be read.");
+    }
+  }
+
+  /**
+   * Spend ONE banked reset credit of the user's plan. Cannot be undone, so a
+   * host calls it only for a press the user confirmed. Try again after a
+   * failure with the same requestId: it never spends a second one.
+   * @returns {Promise<"reset" | "nothing_to_reset" | "no_credit" | "already_used">}
+   */
+  async useResetCredit(id, { requestId, signal } = {}) {
+    if (!this.registry.getDriver(id) || this.registry.getConfig(id).enabled === false) throw configError("useResetCredit(): that provider is not in use.");
+    const adapter = await this.registry.getAdapter(id);
+    if (typeof adapter.useResetCredit !== "function") throw configError("Resets can't be used from here for this provider.");
+    return this._guard(s => adapter.useResetCredit({ requestId, signal: s }), { timeoutMs: LIMITS_TIMEOUT_MS, signal, provider: id, what: "Using the reset" });
   }
 }
 

@@ -48,6 +48,10 @@ const result = await runtime.runAgent({
 
 A `selection` may also be `"provider:model"`, a model id alone (the provider that lists it is used), or left out (the saved default, else the first signed-in provider's default model). A model nobody offers is an error; it is never sent to another provider.
 
+`onSpend` (both calls): called as each session ends, also when it failed or was cancelled, with `{ provider, partial, models: [{ model, input, cachedInput, cacheWrite, output, costUsd }] }`. The four counts never overlap. `models` is empty when the provider reported no counts; `costUsd` is null when it reported no cost.
+
+`limits(id)` says how full the user's plan is, without using any of it: `{ supported, plan, windows, resetCredits, error }`. It never rejects. `useResetCredit(id, { requestId })` spends one banked reset; the same `requestId` never spends two.
+
 `timeoutMs`: `structured()` allows 10 minutes per attempt by default; `runAgent()` has no limit by default, because a run may wait on a person for hours.
 
 ## Installing and signing in

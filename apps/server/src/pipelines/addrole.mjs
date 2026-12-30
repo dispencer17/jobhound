@@ -68,7 +68,7 @@ export async function addRolePipeline(task, ctx) {
     task.log(`Read the posting (${page.source}).`);
     task.setPhase("extracting", "Pulling out the details…");
     const r = await ctx.llm.structured({
-      stage: "discover", system: FACTS_RULES, schema: FACTS_SCHEMA,
+      stage: "discover", step: "reading", system: FACTS_RULES, schema: FACTS_SCHEMA,
       prompt: buildFactsPrompt({ url, page }),
       override: o.model, signal: task.signal
     });
@@ -80,7 +80,7 @@ export async function addRolePipeline(task, ctx) {
     task.log(`The page couldn't be read directly (${page.error || "blocked"}) — looking it up on the web.`);
     task.setPhase("searching", "This site blocks automated reading — looking the posting up on the web…");
     const r = await ctx.llm.structured({
-      stage: "discover", system: FACTS_WEB_RULES, schema: FACTS_SCHEMA, webSearch: true,
+      stage: "discover", step: "reading", system: FACTS_WEB_RULES, schema: FACTS_SCHEMA, webSearch: true,
       prompt: buildFactsPrompt({ url, page }),
       override: o.model, signal: task.signal
     });
@@ -93,7 +93,7 @@ export async function addRolePipeline(task, ctx) {
   task.setPhase("scoring", "Scoring how well it fits you…");
   const p = o.profile || {};
   const f = await ctx.llm.structured({
-    stage: "score", system: SCORE_SYSTEM, schema: FIT_SCHEMA,
+    stage: "score", step: "scoring", system: SCORE_SYSTEM, schema: FIT_SCHEMA,
     // The excerpt is sent only when the page itself was read: a posting found
     // through a web search has no page text to quote.
     prompt: buildScorePrompt({ profile: p, extract: facts, posting: page.ok ? { text: page.text } : undefined }),

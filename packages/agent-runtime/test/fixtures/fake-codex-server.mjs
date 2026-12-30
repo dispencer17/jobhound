@@ -375,6 +375,14 @@ rl.on("line", line => {
     }
     return;
   }
+  if (method === "account/rateLimits/read") {
+    reply(id, { rateLimits: { planType: "plus", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1796720400 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1797000000 } }, rateLimitResetCredits: { availableCount: 2 } });
+    return;
+  }
+  if (method === "account/rateLimitResetCredit/consume") {
+    reply(id, { outcome: "reset" });
+    return;
+  }
   if (method === "model/list") {
     // The real server lists its catalogue whether or not anyone is signed in.
     reply(id, { data: MODELS, nextCursor: null });

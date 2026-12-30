@@ -14,6 +14,8 @@ import { initLookups } from "./addrole.js";
 import { initEngagement } from "./engage.js";
 import { initAgentUI, refreshAgentViews, noticeWaiting } from "./applyui.js";
 import { initPeople } from "./peopleui.js";
+import { initUsage } from "./usage.js";
+import { initReleases } from "./releases.js";
 import { initWayIn } from "./wayin.js";
 import { initSignals } from "./signals.js";
 import { on } from "./util.js";
@@ -33,6 +35,8 @@ renderAll();
 initEvents();
 initAgentUI();
 initPeople();
+initUsage();
+initReleases();
 initWayIn();
 initSignals();
 

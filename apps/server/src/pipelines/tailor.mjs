@@ -315,7 +315,7 @@ export async function analyzeFit(task, ...args) {
   task.setPhase("analyzing", "Comparing the posting with your background…");
   const { job } = loaded;
   const r = await llm.structured({
-    stage: "tailor",
+    stage: "tailor", step: "comparing",
     system: ANALYZE_SYSTEM,
     prompt: `JOB: ${job.role} — ${job.company}${job.loc ? ` (${job.loc})` : ""}\n\nPOSTING:\n${loaded.postingText}\n\n${loaded.material()}` +
       (extra ? `\n\nTHE CANDIDATE ADDS: ${extra}` : ""),
@@ -410,7 +410,7 @@ export async function tailorPipeline(task, ctx) {
   const prev = o.previous ? `\n\nREVISION — the candidate reviewed an earlier tailoring of these documents (strategy then: ${o.previous.strategy || "n/a"}). ` +
     `Their feedback: "${o.note || "(none)"}". Start again from the originals, keep what they liked, change what they asked.` : "";
   const planR = await ctx.llm.structured({
-    stage: "tailor",
+    stage: "tailor", step: "rewording",
     system: PLAN_SYSTEM + "\n\n" + COVER_RULES,
     prompt: `JOB: ${job.role} — ${job.company}\n\nPOSTING:\n${loaded.postingText}\n\n` +
       `ANALYSIS:\nrequirements: ${JSON.stringify(analysis.requirements)}\nkeywords: ${JSON.stringify(analysis.keywords)}\n\n` +
@@ -462,7 +462,7 @@ export async function tailorPipeline(task, ctx) {
   let verdicts = new Map();
   if (items.length) {
     const r = await ctx.llm.structured({
-      stage: "tailor",
+      stage: "tailor", step: "checking",
       system: AUDIT_SYSTEM,
       prompt: `FULL MATERIAL:\n${loaded.material()}\n\nITEMS TO CHECK:\n` + items.map(it =>
         `--- ${it.ref}\nNEW TEXT: ${it.text}\nCITED EVIDENCE:\n${evidenceText(it.evidence) || "(none cited)"}` +
